@@ -22,7 +22,22 @@ L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puo
 
 Se preferisci lo ZIP, estrailo e sposta **Plettro.app** in **Applicazioni**. Non serve installare Rust.
 
-La versione attuale ha una firma ad hoc e non è notarizzata da Apple. macOS potrebbe bloccare il primo avvio.
+### Se macOS blocca il primo avvio
+
+Plettro non è ancora notarizzata da Apple. Se macOS avvisa che Apple non può verificare l’app, procedi solo se hai scaricato Plettro dalla [pagina ufficiale delle release](https://github.com/fabsguitarspace/Plettro/releases) e ti fidi della fonte.
+
+1. Apri **Plettro** dalla cartella **Applicazioni**. Se compare l’avviso, chiudilo senza spostare l’app nel Cestino.
+2. Dal menu **Apple** scegli **Impostazioni di Sistema → Privacy e sicurezza**.
+3. Scorri fino alla sezione **Sicurezza**. Accanto al messaggio relativo a **Plettro**, fai clic su **Apri comunque**.
+4. Conferma l’apertura e, se richiesto, inserisci la password di accesso al Mac.
+
+Il pulsante **Apri comunque** resta disponibile per circa un’ora dopo il tentativo di apertura. Se non lo vedi, prova ad aprire di nuovo Plettro e torna in **Privacy e sicurezza**.
+
+L’autorizzazione vale solo per Plettro. Le volte successive puoi aprirla con un doppio clic.
+
+> **Attenzione** — Se macOS segnala che l’app è danneggiata o contiene malware, interrompi l’installazione.
+
+[Guida Apple per aprire un’app di uno sviluppatore sconosciuto](https://support.apple.com/it-it/guide/mac-help/mh40616/mac)
 
 ## Primo esercizio
 
