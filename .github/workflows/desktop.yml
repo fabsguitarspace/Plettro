@@ -24,7 +24,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
       - name: Configure ASIO SDK
         if: runner.os == 'Windows'
         shell: pwsh
@@ -51,6 +51,35 @@ jobs:
           cargo build --release --locked
           cargo test --release --locked
           tar -czf Plettro-Linux-x64.tar.gz -C target/release plettro
+      - name: Smoke test Linux window
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a bash -ec '
+            target/release/plettro &
+            pid=$!
+            trap "kill $pid 2>/dev/null || true" EXIT
+            for i in {1..30}; do
+              kill -0 "$pid"
+              if xwininfo -root -tree | grep -q Plettro; then exit 0; fi
+              sleep 1
+            done
+            exit 1'
+      - name: Smoke test Windows window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process .\Plettro.exe -PassThru
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Plettro exited: $($app.ExitCode)" }
+              if ($app.MainWindowTitle -eq "Plettro") { break }
+            }
+            if ($app.MainWindowTitle -ne "Plettro") { throw "Missing window" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Plettro-${{ matrix.name }}

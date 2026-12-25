@@ -355,7 +355,11 @@ impl Session {
             let err = failed.clone();
             let ir = ic.sample_rate() as f64;
             let inch = ic.channels() as usize;
-            // Compare capture and playback timestamps on the host clock.
+            // ALSA timestamps are relative to each PCM stream's creation time.
+            #[cfg(target_os = "linux")]
+            let skew = Arc::new(OnceLock::<f64>::new());
+            #[cfg(target_os = "linux")]
+            let input_skew = skew.clone();
             let mic = native_stream!(
                 ic.sample_format(),
                 T,
@@ -364,6 +368,8 @@ impl Session {
                     move |data: &[T], info: &cpal::InputCallbackInfo| {
                         let Some(&start) = clock.get() else { return };
                         let time = diff(info.timestamp().capture, start);
+                        #[cfg(target_os = "linux")]
+                        let time = time + input_skew.get().copied().unwrap_or_default();
                         let mut max = 0f32;
                         for (i, frame) in data.chunks_exact(inch).enumerate() {
                             if n == 0 {
@@ -433,13 +439,23 @@ impl Session {
                             } else {
                                 combined
                             };
-                            frame.fill(value.to_sample::<T>());
+                            // Do not send clicks to unused outputs on multichannel interfaces.
+                            let (main, other) = frame.split_at_mut(outch.min(2));
+                            main.fill(value.to_sample::<T>());
+                            other.fill(0f32.to_sample::<T>());
                         }
                     },
                     move |_| err.store(true, Relaxed),
                     None,
                 )
             )?;
+            #[cfg(target_os = "linux")]
+            {
+                let before = mic.now();
+                let output = speaker.now();
+                let after = mic.now();
+                let _ = skew.set((diff(output, before) + diff(output, after)) * 0.5);
+            }
             Ok([mic, speaker])
         })?;
         Ok(Self {
