@@ -6,8 +6,8 @@
 <p align="center">Allena la precisione ritmica delle tue pennate.</p>
 
 <p align="center">
-  <a href="https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip"><strong>⬇ Scarica Plettro per macOS · Apple Silicon (M1 o successivo)</strong></a><br>
-  <a href="https://github.com/fabsguitarspace/Plettro/releases/latest">Note dell’ultima versione</a>
+  <a href="https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.dmg"><strong>⬇ Scarica Plettro per macOS (DMG) · Apple Silicon (M1 o successivo)</strong></a><br>
+  <a href="https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip">Scarica lo ZIP</a> · <a href="https://github.com/fabsguitarspace/Plettro/releases/latest">Note dell’ultima versione</a>
 </p>
 
 **Plettro** è un’app nativa per macOS che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
@@ -16,7 +16,11 @@ L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puo
 
 ## Installazione
 
-Estrai lo ZIP, trascina **Plettro.app** nella cartella **Applicazioni** e aprila. Non serve installare Rust.
+1. Apri il file **Plettro-macOS-arm64.dmg**.
+2. Trascina **Plettro.app** sulla cartella **Applications** nella stessa finestra.
+3. Espelli il volume **Plettro** e apri l’app dalla cartella **Applicazioni** del Mac.
+
+Se preferisci lo ZIP, estrailo e sposta **Plettro.app** in **Applicazioni**. Non serve installare Rust.
 
 La versione attuale ha una firma ad hoc e non è notarizzata da Apple. macOS potrebbe bloccare il primo avvio.
 
