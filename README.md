@@ -1,0 +1,51 @@
+<p align="center">
+  <img src="assets/Plettro.png" alt="Logo di Plettro" width="160">
+</p>
+
+<h1 align="center">Plettro</h1>
+<p align="center">Allena la precisione ritmica delle tue pennate.</p>
+
+**Plettro** è un’app nativa per macOS che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
+
+L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
+
+## Primo esercizio
+
+1. Collega la chitarra all’interfaccia audio, seleziona **Ingresso** e **Canale** e premi **Prova ingresso**. Al primo avvio, consenti a Plettro di accedere al microfono.
+2. Controlla il livello mentre suoni. Scegli **Pulito** o **Distorto** e regola la sensibilità in base al segnale.
+3. Imposta **80 BPM** e scegli **Ottavi**. Attiva **Guida attacchi** per ascoltare due pennate di riferimento per ogni clic. Usa le cuffie per evitare che il microfono capti la guida.
+4. Premi **Inizia esercizio**. Ascolta i quattro clic di conteggio, poi suona otto pennate per battuta. In 16 battute avrai eseguito 128 pennate.
+
+Puoi passare a quarti, terzine, sedicesimi o sestine. Il clic e la guida hanno volumi indipendenti. Anche i due oscillatori visivi si possono attivare separatamente. Il punto si illumina al centro quando è il momento di suonare.
+
+## Come leggere i risultati
+
+| Indicatore | Significato |
+| --- | --- |
+| Blu, valori negativi | La pennata è in anticipo. |
+| Verde, intorno allo zero | La pennata rientra nella tolleranza. |
+| Arancione, valori positivi | La pennata è in ritardo. |
+| Scarto medio | Media degli scarti in valore assoluto, in millisecondi. |
+
+La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi previsti più quelli extra.
+
+## Compilazione su macOS
+
+Servono Git, Rust con Cargo e gli strumenti da riga di comando di Xcode. L’interfaccia usa [Rune](https://github.com/anomalyco/rune) e l’audio passa attraverso CPAL e Core Audio.
+
+```sh
+git clone https://github.com/fabsguitarspace/Plettro.git
+cd Plettro
+./package.sh
+open Plettro.app
+```
+
+Per eseguire i test usa `cargo test --release --locked`.
+
+## Lingue
+
+Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, tedesco, cinese semplificato o giapponese. Plettro ricorda la lingua e le impostazioni tra una sessione e l’altra.
+
+## Crediti
+
+[Fabrizio's Guitar Space su YouTube](https://www.youtube.com/@fabsguitarspace)
