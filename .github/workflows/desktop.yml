@@ -36,7 +36,9 @@ jobs:
           $sdk = "$env:RUNNER_TEMP\sdk\ASIOSDK"
           "CPAL_ASIO_DIR=$sdk" >> $env:GITHUB_ENV
           "CXXFLAGS=/I$sdk" >> $env:GITHUB_ENV
-          "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk" >> $env:GITHUB_ENV
+          # bindgen uses shell-style escaping even on Windows.
+          $include = $sdk.Replace('\', '/')
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$include" >> $env:GITHUB_ENV
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
       - name: Build and test Windows
         if: runner.os == 'Windows'
