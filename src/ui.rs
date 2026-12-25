@@ -121,13 +121,36 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
                 .child(stepper(
                     "channel",
                     format!("{} / {}", p.channel, s.channels),
-                    enabled,
+                    enabled && s.channels > 0,
                     |s, d| {
                         s.prefs.channel =
                             (s.prefs.channel as i32 + d).clamp(1, s.channels as i32) as usize
                     },
                 )),
         );
+    #[cfg(all(windows, feature = "asio"))]
+    {
+        let mut drivers = line().child(label("Driver", 13., GRAY));
+        for (asio, title) in [(false, "WASAPI"), (true, "ASIO")] {
+            drivers = drivers.child(button(
+                title,
+                title,
+                p.use_asio() == asio,
+                enabled,
+                move |s| {
+                    if s.prefs.use_asio() != asio {
+                        s.prefs.set_asio(asio);
+                        s.devices.clear();
+                        s.device = usize::MAX;
+                        s.channels = 0;
+                        s.meter = Default::default();
+                        s.refresh();
+                    }
+                },
+            ));
+        }
+        panel = panel.child(drivers);
+    }
     if s.menu && enabled {
         for (i, (name, _)) in s.devices.iter().enumerate() {
             panel = panel.child(button(
@@ -150,7 +173,12 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
     if s.scan.is_some() {
         panel = panel.child(label(tr(M::Scanning), 13., GRAY));
     } else if s.devices.get(s.device).is_none() {
-        panel = panel.child(label(tr(M::Disconnected), 13., LATE));
+        let message = if p.use_asio() && s.devices.is_empty() {
+            M::NoAsio
+        } else {
+            M::Disconnected
+        };
+        panel = panel.child(label(tr(message), 13., LATE));
     }
     let test = s.preview.is_some();
     let on = test || s.session.is_some();
@@ -723,9 +751,15 @@ fn credits_dialog(s: &App) -> El {
                         true,
                         true,
                         |_| {
-                            if let Err(err) = std::process::Command::new("/usr/bin/open")
-                                .arg("https://www.youtube.com/@fabsguitarspace")
-                                .status()
+                            if let Err(err) = std::process::Command::new(if cfg!(windows) {
+                                "explorer.exe"
+                            } else if cfg!(target_os = "linux") {
+                                "xdg-open"
+                            } else {
+                                "/usr/bin/open"
+                            })
+                            .arg("https://www.youtube.com/@fabsguitarspace")
+                            .status()
                             {
                                 eprintln!("YouTube: {err}");
                             }
@@ -994,5 +1028,22 @@ fn credits_open_and_close() {
         rt.frame(1. / 60.);
         assert_eq!(rt.state.credits, visible);
         assert_eq!(rt.find("youtube").is_some(), visible);
+    }
+}
+
+#[test]
+fn show_only_supported_drivers() {
+    let mut rt = rune::Runtime::new(
+        App::default(),
+        view,
+        (902., 862.),
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    for key in ["WASAPI", "ASIO"] {
+        assert_eq!(rt.find(key).is_some(), cfg!(all(windows, feature = "asio")));
     }
 }

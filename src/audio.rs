@@ -1,7 +1,7 @@
 use crate::picking::Picking;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
-    Stream, StreamInstant,
+    Sample, SampleFormat, Stream, StreamInstant,
 };
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
@@ -65,6 +65,9 @@ impl Guide {
 }
 // Keep stream creation, playback and disposal on one thread. CPAL streams
 // never cross threads and a slow driver cannot block the Rune event loop.
+// Do not open the next ASIO stream until the previous driver has released its buffers.
+#[cfg(not(target_os = "macos"))]
+static AUDIO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 pub struct Driver {
     _stop: std::sync::mpsc::Sender<()>,
     ready: Arc<AtomicBool>,
@@ -79,9 +82,17 @@ impl Driver {
         let ready = Arc::new(AtomicBool::new(false));
         let flag = ready.clone();
         std::thread::Builder::new()
-            .name("Plettro CoreAudio".into())
+            .name("Plettro Audio".into())
             .spawn(move || {
                 let run = || -> Result<(), Box<dyn std::error::Error>> {
+                    #[cfg(not(target_os = "macos"))]
+                    let _guard = AUDIO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+                    if rx
+                        .try_recv()
+                        .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
+                    {
+                        return Ok(());
+                    }
                     let streams = build()?;
                     for stream in &streams {
                         if rx
@@ -98,7 +109,7 @@ impl Driver {
                     Ok(())
                 };
                 if let Err(e) = run() {
-                    eprintln!("CoreAudio: {e}");
+                    eprintln!("Audio: {e}");
                     failed.store(true, Relaxed);
                 }
             })?;
@@ -116,7 +127,7 @@ impl Driver {
     }
 }
 // Estimate playback between callbacks instead of stepping the visual cursor
-// once per audio buffer. The input timestamps and scoring stay on CoreAudio.
+// once per audio buffer. Use the device timestamps for scoring.
 pub struct PlaybackClock {
     epoch: std::time::Instant,
     zero: std::sync::atomic::AtomicU64,
@@ -151,13 +162,89 @@ pub struct Session {
     pub offset: f64,
 }
 fn diff(t: StreamInstant, start: StreamInstant) -> f64 {
-    t.duration_since(&start)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or_else(|| -start.duration_since(&t).unwrap().as_secs_f64())
+    (t.as_nanos() as i128 - start.as_nanos() as i128) as f64 / 1e9
 }
+
+// Negotiate once at stream creation. No resampling or scratch allocation in callbacks.
+macro_rules! native_stream {
+    ($format:expr, $ty:ident, $build:expr) => {
+        match $format {
+            SampleFormat::F32 => {
+                type $ty = f32;
+                $build
+            }
+            SampleFormat::F64 => {
+                type $ty = f64;
+                $build
+            }
+            SampleFormat::I16 => {
+                type $ty = i16;
+                $build
+            }
+            SampleFormat::I24 => {
+                type $ty = cpal::I24;
+                $build
+            }
+            SampleFormat::I32 => {
+                type $ty = i32;
+                $build
+            }
+            _ => return Err("Unsupported audio sample format".into()),
+        }
+    };
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn devices(asio: bool) -> Inputs {
+    let _guard = AUDIO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(all(windows, feature = "asio"))]
+    let host = if asio {
+        let Ok(host) = cpal::host_from_id(cpal::HostId::Asio) else {
+            return Vec::new();
+        };
+        host
+    } else {
+        cpal::default_host()
+    };
+    #[cfg(not(all(windows, feature = "asio")))]
+    let host = cpal::default_host();
+    let default = if asio {
+        None
+    } else {
+        host.default_input_device().and_then(|d| d.id().ok())
+    };
+    let mut list = Vec::new();
+    if let Ok(devices) = host.input_devices() {
+        for d in devices {
+            let (Ok(desc), Ok(config)) = (d.description(), d.default_input_config()) else {
+                continue;
+            };
+            if asio && d.default_output_config().is_err() {
+                continue;
+            }
+            let channels = config.channels() as usize;
+            list.push((desc.name().to_owned(), (d, channels)));
+        }
+    }
+    if let Some(id) = default {
+        list.sort_by_key(|(_, (d, _))| d.id().ok().as_ref() != Some(&id));
+    }
+    list
+}
+
+fn output_for(input: &cpal::Device) -> Option<cpal::Device> {
+    #[cfg(all(windows, feature = "asio"))]
+    if matches!(input.as_inner(), cpal::platform::DeviceInner::Asio(_)) {
+        return Some(input.clone());
+    }
+    let _ = input;
+    cpal::default_host().default_output_device()
+}
+
 pub type Inputs = Vec<(String, (cpal::Device, usize))>;
 // Query the HAL stream format without constructing an AudioUnit for every
 // installed driver. Only the selected input needs to be opened for playback.
+#[cfg(target_os = "macos")]
 fn input_channels(id: u32) -> Option<usize> {
     use coreaudio::sys::*;
     let address = AudioObjectPropertyAddress {
@@ -184,15 +271,20 @@ fn input_channels(id: u32) -> Option<usize> {
         (count > 0).then_some(count)
     }
 }
-pub fn devices() -> Inputs {
+#[cfg(target_os = "macos")]
+pub fn devices(_asio: bool) -> Inputs {
     use coreaudio::audio_unit::macos_helpers::{get_audio_device_ids, get_device_name};
     let host = cpal::default_host();
-    let default = host.default_input_device().and_then(|d| d.name().ok());
+    let default = host
+        .default_input_device()
+        .and_then(|d| d.description().ok().map(|x| x.name().to_owned()));
     let mut list = Vec::new();
     let ids = get_audio_device_ids().unwrap_or_default();
     if let Ok(devices) = host.devices() {
         for d in devices {
-            let Ok(name) = d.name() else { continue };
+            let Ok(name) = d.description().map(|x| x.name().to_owned()) else {
+                continue;
+            };
             let Some(channels) = ids.iter().copied().find_map(|id| {
                 if get_device_name(id).ok().as_ref() == Some(&name) {
                     input_channels(id)
@@ -248,99 +340,122 @@ impl Session {
             guide_volume.clone(),
         );
         let driver = Driver::spawn(failed.clone(), move || {
-            let output = cpal::default_host()
-                .default_output_device()
-                .ok_or("Uscita audio assente")?;
-            let ic = input.default_input_config()?.config();
-            let oc = output.default_output_config()?.config();
-            if channel >= ic.channels as usize {
+            let output = output_for(&input).ok_or("Uscita audio assente")?;
+            let ic = input.default_input_config()?;
+            let oc = output.default_output_config()?;
+            if channel >= ic.channels() as usize {
                 return Err("Canale non disponibile".into());
             }
-            let mut detector = Picking::new(ic.sample_rate.0, gain, sensitivity);
+            let mut detector = Picking::new(ic.sample_rate(), gain, sensitivity);
             let mut buf = [0.; 128];
             let mut n = 0;
             let mut stamp = 0.;
             let level = peak.clone();
             let clock = origin.clone();
             let err = failed.clone();
-            let ir = ic.sample_rate.0 as f64;
-            let inch = ic.channels as usize;
-            // CPAL 0.15 on macOS exposes CoreAudio's mHostTime as callback on both streams.
-            let mic = input.build_input_stream(
-                &ic,
-                move |data: &[f32], info: &cpal::InputCallbackInfo| {
-                    let Some(&start) = clock.get() else { return };
-                    let time = diff(info.timestamp().callback, start);
-                    let mut max = 0f32;
-                    for (i, frame) in data.chunks_exact(inch).enumerate() {
-                        if n == 0 {
-                            stamp = time + i as f64 / ir
-                        }
-                        buf[n] = frame[channel];
-                        max = max.max(buf[n].abs());
-                        n += 1;
-                        if n == 128 {
-                            if let Some(onset) = detector.detect(&buf, stamp) {
-                                if tx.try_send(onset - 4. * beat - offset).is_err() {
-                                    err.store(true, Relaxed)
-                                }
+            let ir = ic.sample_rate() as f64;
+            let inch = ic.channels() as usize;
+            // ALSA timestamps are relative to each PCM stream's creation time.
+            #[cfg(target_os = "linux")]
+            let skew = Arc::new(OnceLock::<f64>::new());
+            #[cfg(target_os = "linux")]
+            let input_skew = skew.clone();
+            let mic = native_stream!(
+                ic.sample_format(),
+                T,
+                input.build_input_stream(
+                    ic.config(),
+                    move |data: &[T], info: &cpal::InputCallbackInfo| {
+                        let Some(&start) = clock.get() else { return };
+                        let time = diff(info.timestamp().capture, start);
+                        #[cfg(target_os = "linux")]
+                        let time = time + input_skew.get().copied().unwrap_or_default();
+                        let mut max = 0f32;
+                        for (i, frame) in data.chunks_exact(inch).enumerate() {
+                            if n == 0 {
+                                stamp = time + i as f64 / ir
                             }
-                            n = 0;
+                            buf[n] = frame[channel].to_sample::<f32>();
+                            max = max.max(buf[n].abs());
+                            n += 1;
+                            if n == 128 {
+                                if let Some(onset) = detector.detect(&buf, stamp) {
+                                    if tx.try_send(onset - 4. * beat - offset).is_err() {
+                                        err.store(true, Relaxed)
+                                    }
+                                }
+                                n = 0;
+                            }
                         }
-                    }
-                    level.fetch_max(max.to_bits(), Relaxed);
-                },
-                {
-                    let err = failed.clone();
-                    move |_| err.store(true, Relaxed)
-                },
-                None,
+                        level.fetch_max(max.to_bits(), Relaxed);
+                    },
+                    {
+                        let err = failed.clone();
+                        move |_| err.store(true, Relaxed)
+                    },
+                    None,
+                )
             )?;
-            let or = oc.sample_rate.0 as f64;
-            let outch = oc.channels as usize;
+            let or = oc.sample_rate() as f64;
+            let outch = oc.channels() as usize;
             let pos = elapsed.clone();
             let err = failed.clone();
-            let speaker = output.build_output_stream(
-                &oc,
-                move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
-                    let timestamp = info.timestamp();
-                    let t = timestamp.callback;
-                    let start = *origin.get_or_init(|| t);
-                    let base = diff(t, start);
-                    pos.anchor(base, diff(timestamp.playback, t));
-                    for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
-                        let now = base + i as f64 / or;
-                        let k = (now / beat).floor();
-                        let speed = if k as usize % 4 == 0 { 1.95 } else { 1.60 };
-                        let pos = (now - k * beat) * source_rate * speed;
-                        let idx = pos as usize;
-                        // Latch the new volume at each onset, never midway through a click.
-                        if k as i32 != last_beat {
-                            last_beat = k as i32;
-                            volume = if (0..68).contains(&last_beat) {
-                                click_gain(control.load(Relaxed), tick_peak, last_beat % 4 == 0)
+            let speaker = native_stream!(
+                oc.sample_format(),
+                T,
+                output.build_output_stream(
+                    oc.config(),
+                    move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+                        let timestamp = info.timestamp();
+                        let t = timestamp.playback;
+                        let start = *origin.get_or_init(|| t);
+                        let base = diff(t, start);
+                        pos.anchor(base, diff(t, timestamp.callback));
+                        for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
+                            let now = base + i as f64 / or;
+                            let k = (now / beat).floor();
+                            let speed = if k as usize % 4 == 0 { 1.95 } else { 1.60 };
+                            let pos = (now - k * beat) * source_rate * speed;
+                            let idx = pos as usize;
+                            // Latch the new volume at each onset, never midway through a click.
+                            if k as i32 != last_beat {
+                                last_beat = k as i32;
+                                volume = if (0..68).contains(&last_beat) {
+                                    click_gain(control.load(Relaxed), tick_peak, last_beat % 4 == 0)
+                                } else {
+                                    0.
+                                };
+                            }
+                            let value = if idx + 1 < tick.len() {
+                                tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
                             } else {
                                 0.
                             };
+                            let combined = value * volume + guide.sample(now, beat);
+                            // Soft limit only coincident peaks above 85% of full scale.
+                            let excess = combined.abs() - 0.85;
+                            let value = if excess > 0. {
+                                combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
+                            } else {
+                                combined
+                            };
+                            // Do not send clicks to unused outputs on multichannel interfaces.
+                            let (main, other) = frame.split_at_mut(outch.min(2));
+                            main.fill(value.to_sample::<T>());
+                            other.fill(0f32.to_sample::<T>());
                         }
-                        let value = if idx + 1 < tick.len() {
-                            tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
-                        } else {
-                            0.
-                        };
-                        let combined = value * volume + guide.sample(now, beat);
-                        // Soft limit only coincident peaks above 85% of full scale.
-                        let excess = combined.abs() - 0.85;
-                        frame.fill(if excess > 0. {
-                            combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
-                        } else {
-                            combined
-                        });
-                    }
-                },
-                move |_| err.store(true, Relaxed),
-                None,
+                    },
+                    move |_| err.store(true, Relaxed),
+                    None,
+                )
             )?;
+            #[cfg(target_os = "linux")]
+            {
+                let before = mic.now();
+                let output = speaker.now();
+                let after = mic.now();
+                let _ = skew.set((diff(output, before) + diff(output, after)) * 0.5);
+            }
             Ok([mic, speaker])
         })?;
         Ok(Self {
@@ -363,9 +478,12 @@ pub struct Preview {
     pub peak: Arc<AtomicU32>,
     pub failed: Arc<AtomicBool>,
 }
-fn channel_peak(data: &[f32], channels: usize, channel: usize) -> f32 {
+fn channel_peak<T: Sample>(data: &[T], channels: usize, channel: usize) -> f32
+where
+    f32: cpal::FromSample<T>,
+{
     data.chunks_exact(channels)
-        .map(|frame| frame[channel].abs())
+        .map(|frame| frame[channel].to_sample::<f32>().abs())
         .fold(0., f32::max)
 }
 impl Preview {
@@ -383,34 +501,38 @@ impl Preview {
         let counter = count.clone();
         let device = device.clone();
         let driver = Driver::spawn(failed.clone(), move || {
-            let config = device.default_input_config()?.config();
-            let channels = config.channels as usize;
+            let config = device.default_input_config()?;
+            let channels = config.channels() as usize;
             if channel >= channels {
                 return Err("Canale non disponibile".into());
             }
-            let mut detector = Picking::new(config.sample_rate.0, gain, sensitivity);
-            let rate = config.sample_rate.0 as f64;
+            let mut detector = Picking::new(config.sample_rate(), gain, sensitivity);
+            let rate = config.sample_rate() as f64;
             let mut samples = [0.; 128];
             let mut index = 0;
             let mut frames = 0u64;
-            let mic = device.build_input_stream(
-                &config,
-                move |data: &[f32], _| {
-                    level.fetch_max(channel_peak(data, channels, channel).to_bits(), Relaxed);
-                    for frame in data.chunks_exact(channels) {
-                        samples[index] = frame[channel];
-                        index += 1;
-                        if index == 128 {
-                            if detector.detect(&samples, frames as f64 / rate).is_some() {
-                                counter.fetch_add(1, Relaxed);
+            let mic = native_stream!(
+                config.sample_format(),
+                T,
+                device.build_input_stream(
+                    config.config(),
+                    move |data: &[T], _| {
+                        level.fetch_max(channel_peak(data, channels, channel).to_bits(), Relaxed);
+                        for frame in data.chunks_exact(channels) {
+                            samples[index] = frame[channel].to_sample::<f32>();
+                            index += 1;
+                            if index == 128 {
+                                if detector.detect(&samples, frames as f64 / rate).is_some() {
+                                    counter.fetch_add(1, Relaxed);
+                                }
+                                frames += 128;
+                                index = 0;
                             }
-                            frames += 128;
-                            index = 0;
                         }
-                    }
-                },
-                move |_| err.store(true, Relaxed),
-                None,
+                    },
+                    move |_| err.store(true, Relaxed),
+                    None,
+                )
             )?;
             Ok([mic])
         })?;
@@ -445,6 +567,20 @@ fn metronome_volume() {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
+fn load_click() -> Result<(f64, Vec<f32>), hound::Error> {
+    let rate = 48000.;
+    let samples = (0..2880)
+        .map(|i| {
+            let t = i as f64 / rate;
+            let phase = std::f64::consts::TAU * t;
+            let wood = (930. * phase).cos() + 0.42 * (1540. * phase).cos();
+            (wood * (-100. * t).exp() * (1. - i as f64 / 2879.)) as f32
+        })
+        .collect();
+    Ok((rate, samples))
+}
+#[cfg(target_os = "macos")]
 fn load_click() -> Result<(f64, Vec<f32>), hound::Error> {
     let mut wav = hound::WavReader::new(std::io::Cursor::new(include_bytes!(concat!(
         env!("OUT_DIR"),
@@ -500,4 +636,10 @@ fn guide_matches_grid_and_switches_at_onsets() {
         }
         assert_eq!(g.sample(68. * beat + 1e-9, beat), 0.);
     }
+}
+
+#[test]
+fn integer_input_levels() {
+    assert_eq!(channel_peak(&[0i16, -16384, 0, 0], 2, 1), 0.5);
+    assert_eq!(channel_peak(&[i32::MIN, 0], 2, 0), 1.);
 }

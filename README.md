@@ -10,11 +10,31 @@
   <a href="https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip">Scarica lo ZIP</a> · <a href="https://github.com/fabsguitarspace/Plettro/releases/latest">Note dell’ultima versione</a>
 </p>
 
-**Plettro** è un’app nativa per macOS che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
+**Plettro** è un’app desktop per macOS, Windows e Linux che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
 
 L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
 
-## Installazione
+## Audio e installazione
+
+| Sistema | Audio | Avvio |
+| --- | --- | --- |
+| macOS Apple Silicon | Core Audio | Apri il DMG indicato sopra. |
+| Windows x64 | WASAPI oppure ASIO | Estrai lo ZIP e avvia `Plettro.exe`. |
+| Linux x86-64 | ALSA | Estrai lo ZIP, poi esegui `tar -xzf Plettro-Linux-x64.tar.gz` e `./plettro`. |
+
+Le build di prova Windows e Linux sono disponibili negli **Artifacts** delle [compilazioni Desktop](https://github.com/fabsguitarspace/Plettro/actions?query=workflow%3ADesktop). Accedi a GitHub e scegli una compilazione completata. I pacchetti di prova scadono dopo 7 giorni. La release v0.1.0 rimane dedicata a macOS.
+
+### Windows
+
+Plettro parte con WASAPI e usa l’uscita predefinita di Windows. Per usare ASIO installa il driver a 64 bit del produttore della scheda e collega le cuffie alla scheda. A esercizio fermo scegli **ASIO** nel pannello d’ingresso, poi seleziona la scheda e il canale della chitarra. Il clic e la guida escono dai primi due canali della stessa scheda.
+
+Se la scheda non compare, chiudi le altre applicazioni che la stanno usando e premi **Aggiorna**. Puoi tornare a **WASAPI** in qualsiasi momento a esercizio fermo. Plettro ricorda la sorgente e il canale separatamente per ciascun driver.
+
+### Linux
+
+Il pacchetto di prova è compilato su Ubuntu 24.04 x86-64. Plettro usa le sorgenti disponibili tramite ALSA e l’uscita audio predefinita. Il selettore WASAPI/ASIO compare solo nelle build Windows con supporto ASIO.
+
+### macOS
 
 1. Apri il file **Plettro-macOS-arm64.dmg**.
 2. Trascina **Plettro.app** sulla cartella **Applications** nella stessa finestra.
@@ -58,6 +78,14 @@ Puoi passare a quarti, terzine, sedicesimi o sestine. Il clic e la guida hanno v
 | Scarto medio | Media degli scarti in valore assoluto, in millisecondi. |
 
 La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi previsti più quelli extra.
+
+## Compilazione su Windows e Linux
+
+Usa Rust stabile e Cargo. La [configurazione di GitHub Actions](.github/workflows/desktop.yml) include i comandi e le dipendenze per entrambi i sistemi.
+
+- **Windows con WASAPI** — Con i Build Tools MSVC esegui `cargo build --release --locked`.
+- **Windows con WASAPI e ASIO** — Configura anche LLVM e l’SDK Steinberg come nel workflow, poi esegui `cargo build --release --locked --features asio`. Il driver della scheda serve sul PC dove suoni.
+- **Linux** — Installa le librerie di sviluppo ALSA, Wayland, X11, xkbcommon e Vulkan, poi esegui `cargo build --release --locked`.
 
 ## Compilazione su macOS
 

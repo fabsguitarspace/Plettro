@@ -1,10 +1,24 @@
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod i18n;
 use i18n::Message as M;
 mod preferences;
 use preferences::Preferences;
 mod audio;
 mod meter;
+#[cfg(target_os = "macos")]
 mod permission;
+#[cfg(not(target_os = "macos"))]
+mod permission {
+    #[allow(dead_code)]
+    pub enum Access {
+        Ready,
+        Waiting,
+        Denied,
+    }
+    pub fn microphone() -> Access {
+        Access::Ready
+    }
+}
 mod picking;
 use audio::Session;
 
@@ -272,8 +286,9 @@ impl App {
         self.scan = Some(recv);
         self.menu = false;
         self.preview = None;
+        let asio = self.prefs.use_asio();
         std::thread::spawn(move || {
-            let _ = send.send(audio::devices());
+            let _ = send.send(audio::devices(asio));
         });
         self.sync_clock();
     }
