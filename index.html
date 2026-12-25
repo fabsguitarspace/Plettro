@@ -1,0 +1,167 @@
+<!doctype html><html lang="it"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Plettro · Precisione ritmica</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101213;color:#f6f7f3;font:16px system-ui;--lime:#ccfa70;--gray:#abb1b4}
+main{width:min(920px,92%);margin:32px auto}header,.row,.beats,nav,.stats{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:36px}strong{font-size:23px;letter-spacing:-1px}strong:before{content:'◢';color:var(--lime);margin-right:9px}
+small,label,summary,p{color:var(--gray);font-size:14px}h1{font-size:clamp(26px,5vw,38px);letter-spacing:-1.6px;margin:0 0 22px}
+section{background:#1b1e20;border:1px solid #303437;border-radius:22px;padding:clamp(16px,4vw,32px)}
+button,input,select{font:inherit;color:inherit;border:1px solid #404548;background:#25292b;border-radius:10px;padding:12px;min-width:0}
+button,summary,select{cursor:pointer}button:hover{border-color:var(--lime)}input{width:90px}nav{margin-bottom:20px;flex-wrap:wrap}nav label{display:grid;gap:7px;flex:1}nav select,nav input{width:100%;color:white;font-size:17px}
+#start{background:var(--lime);color:#18200d;font-weight:700;align-self:end;padding:14px 28px;border:none}
+.beats{margin:18px 0 30px}.beats i{background:#383d40;flex:1;height:7px;border-radius:5px}.beats .on{background:var(--lime);box-shadow:0 0 15px #ccfa7040}
+#value{text-align:center;font:bold 56px system-ui;letter-spacing:-3px}#hint{text-align:center;color:var(--gray);margin-bottom:24px}
+#scale{position:relative;height:90px;background:repeating-linear-gradient(90deg,#ffffff22 0 1px,transparent 1px 5%) center/100% 24px no-repeat;border-block:1px solid #363b3e}
+#scale:before,#scale:after,#dot{content:'';position:absolute;left:50%;transform:translateX(-50%);height:100%;width:1px;background:var(--lime)}
+#scale:before{width:var(--zone);background:#ccfa7014}
+#dot{height:20px;width:20px;border-radius:50%;top:34px;z-index:1;box-shadow:0 0 0 6px #ffffff12}
+.captions{margin:10px 0 28px;font-size:13px;color:var(--gray)}canvas{display:block;width:100%;height:86px;margin-top:12px}
+.stats{border-top:1px solid #383d40;padding-top:20px;margin-top:20px;flex-wrap:wrap}.stats b{display:block;font-size:23px;color:white}#score,#status{color:var(--lime)}
+details{margin-top:20px;line-height:1.6}details label{display:inline-block;margin:12px 12px 0 0}p{line-height:1.55}
+@media(max-width:600px){#start{width:100%}nav label{min-width:40%}.stats small{width:44%}.captions{font-size:11px}}
+</style>
+<main><header><strong>Plettro</strong><small>Chitarra &nbsp; / &nbsp; 4⁄4 &nbsp; · &nbsp; 16 battute</small></header>
+<h1>Precisione ritmica</h1>
+<nav><label>Tempo (BPM)<input id="tempo" type="number" min="40" max="200" value="90" required></label>
+<label>Suddivisione<select id="pattern"><option value="1">Quarti</option><option value="2" selected>Ottavi</option><option value="4">Sedicesimi</option><option value="3">Terzine</option><option value="6">Sestine</option></select></label>
+<button id="start">▶ &nbsp; Inizia esercizio</button></nav>
+<section>
+<div class="row"><b id="status">Pronto</b><small id="bar">Battuta 0 / 16</small></div>
+<div class="beats"><i></i><i></i><i></i><i></i></div>
+<div id="value">— ms</div><div id="hint">Scarto dell’ultima nota</div>
+<div id="scale"><div id="dot" hidden></div></div>
+<div class="row captions"><span id="early"></span><span id="center"></span><span id="late"></span></div>
+<div class="row"><b>Andamento</b><small id="count">0 attacchi</small></div>
+<canvas id="history"></canvas>
+<div class="stats"><small>Accuratezza<b id="score">—</b></small><small>Note a tempo<b id="good">—</b></small><small>Mancanti / extra<b id="miss">—</b></small><small>Scarto medio<b id="avg">—</b></small></div>
+</section>
+<p id="info">Usa le cuffie e consenti il microfono. Dopo 4 clic di preparazione, suona una nota per ogni suddivisione. L’audio resta sul dispositivo.</p>
+<details><summary>Ingresso, latenza e calcolo del punteggio</summary>
+<label>Compensazione (ms) <input type="number" value="0" min="-200" max="500" required id="offset"></label>
+<label>Sensibilità <select id="sense"><option value=".0006">Alta</option><option selected value=".002">Media</option><option value=".007">Bassa</option></select></label>
+<p>Usa l’ingresso predefinito del browser. Se il sistema rileva un ritardo costante di 30 ms, imposta 30 per sottrarlo. Preferisci cuffie cablate. Aumenta la sensibilità se perdi attacchi, riducila se il rumore genera note extra.</p>
+<p>La fascia verde vale ±20% della distanza tra note, fino a ±25 ms. Per ogni posizione conta l’attacco più vicino entro metà intervallo. Accuratezza = note nella fascia verde divise per la somma di note previste ed extra. La media con segno indica la tendenza. Nel grafico, sopra la linea indica ritardo, sotto indica anticipo. Le croci segnano note mancanti.</p></details>
+</main>
+<script type="module">
+const module=await WebAssembly.compileStreaming(fetch('/engine.wasm'))
+const engine=new WebAssembly.Instance(module).exports
+class Exercise {
+  constructor(bpm,division){
+    this.step=60000/bpm/division
+    const ptr=engine.init(bpm,division,0)
+    this.notes=new Float64Array(engine.memory.buffer,ptr,64*division)
+    this.limit=engine.limit()
+  }
+  hit(ms){
+    const d=engine.hit(ms)
+    if(Number.isFinite(d))return d
+  }
+  result(){
+    const [score,good,missing,extra,mean]=[0,1,2,3,4].map(engine.metric)
+    return {score,good,missing,extra,mean:Number.isNaN(mean)?null:mean}
+  }
+}
+
+const el=id=>document.getElementById(id), show=(id,v)=>el(id).textContent=v
+const start=el('start'),controls=[...document.querySelectorAll('input,select')]
+let ex,range,session,progress=0
+const signed=n=>(Math.round(n)>0?'+':'')+Math.round(n)+' ms'
+function setup(){
+  if(!el('tempo').checkValidity())return
+  ex=new Exercise(+el('tempo').value,+el('pattern').value)
+  range=Math.min(150,ex.step/2)
+  el('scale').style.setProperty('--zone',100*ex.limit/range+'%')
+  show('early','Anticipo −'+Math.round(range)+' ms')
+  show('late','+'+Math.round(range)+' ms Ritardo')
+  show('center','±'+Number(ex.limit.toFixed(1))+' ms')
+  show("count","0 attacchi")
+  progress=0
+  for(const id of ['score','good','miss','avg'])show(id,'—')
+  show('value','— ms');el('value').style.color=''
+  show('hint','Scarto dell’ultima nota');el('dot').hidden=true
+  show('bar','Battuta 0 / 16');show('status','Pronto');draw()
+}
+const color=d=>Math.abs(d)<=ex.limit?'#ccfa70':d<0?'#77caff':'#ff9973'
+function draw(){
+  const c=el('history'),w=c.clientWidth,g=c.getContext('2d')
+  c.width=w*2;c.height=172;g.scale(2,2)
+  g.fillStyle='#ccfa7010';g.fillRect(0,43-39*ex.limit/range,w,78*ex.limit/range)
+  g.fillStyle='#44494b'
+  for(let i=0;i<16;i++)g.fillRect(i*w/16,0,1,86)
+  g.fillRect(0,43,w,1)
+  ex.notes.forEach((d,i)=>{
+    const x=(i+.5)*w/ex.notes.length
+    if(Number.isNaN(d)){
+      if(i+.5<progress){g.fillStyle='#ff9973';g.fillText('×',x-3,46)}
+    }else{
+      g.fillStyle=color(d);g.beginPath();g.arc(x,43-39*Math.max(-1,Math.min(1,d/range)),2.5,0,7);g.fill()
+    }
+  })
+}
+function finish(message,complete=false){
+  const s=session;session=null
+  clearInterval(s.timer);s.stream?.getTracks().forEach(t=>t.stop());s.ctx?.close()
+  controls.forEach(c=>c.disabled=false);start.disabled=false;show('start','▶  Inizia esercizio')
+  document.querySelectorAll('i').forEach(i=>i.className='')
+  show('status',message)
+  if(complete){
+    progress=ex.notes.length;draw()
+    const r=ex.result()
+    show('score',r.score+'%');show('good',r.good+' / '+ex.notes.length)
+    show('miss',r.missing+' / '+r.extra);show('avg',r.mean===null?'—':signed(r.mean))
+    if(r.mean===null)show('hint','Nessun attacco rilevato. Controlla l’ingresso.')
+  }
+}
+start.onclick=async()=>{
+  if(session)return finish('Interrotto')
+  if(!controls.every(c=>c.reportValidity()))return
+  setup()
+  const s=session={}
+  controls.forEach(c=>c.disabled=true);start.disabled=true;show('status','Attivazione microfono…')
+  try{
+    const ctx=s.ctx=new AudioContext({latencyHint:'interactive'})
+    await ctx.resume()
+    s.stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})
+    await ctx.audioWorklet.addModule('engine.js')
+    const tick=await ctx.decodeAudioData(await (await fetch('/tick.wav')).arrayBuffer())
+    const beat=60/+el('tempo').value,offset=+el('offset').value/1000
+    const node=new AudioWorkletNode(ctx,'pick',{processorOptions:{threshold:+el('sense').value,module,bpm:+el("tempo").value,division:+el("pattern").value}})
+    ctx.createMediaStreamSource(s.stream).connect(node);node.connect(ctx.destination)
+    const begin=ctx.currentTime+.2+4*beat
+    for(let i=-4;i<64;i++){
+      const src=ctx.createBufferSource(),gain=ctx.createGain()
+      src.buffer=tick;gain.gain.value=i%4===0?1:.55
+      src.connect(gain).connect(ctx.destination);src.start(begin+i*beat)
+    }
+    let attacks=0
+    node.port.onmessage=({data})=>{
+      if(session!==s)return
+      const ms=(data-begin-offset)*1000
+      if(ms>=-Math.min(150,ex.step/2)&&ms<ex.notes.length*ex.step){
+        attacks++
+        show('count',attacks+(attacks===1?' attacco':' attacchi'))
+      }
+      const d=ex.hit(ms)
+      if(d===undefined)return
+      show('value',signed(d));el('value').style.color=color(d)
+      show('hint',Math.abs(d)<=ex.limit?'A tempo':d<0?'In anticipo':'In ritardo')
+      const dot=el('dot');dot.hidden=false;dot.style.background=color(d)
+      dot.style.left=Math.max(0,Math.min(100,50+50*d/range))+'%'
+      draw()
+    }
+    start.disabled=false;show('start','■  Interrompi')
+    s.stream.getAudioTracks()[0].onended=()=>{if(session===s)finish('Ingresso scollegato')}
+    s.timer=setInterval(()=>{
+      const t=ctx.currentTime-begin,i=Math.floor(t/beat)
+      if(t>=64*beat+Math.max(0,offset)+.06)return finish('Risultato finale',true)
+      show('status',i<0?'Preparazione': 'In esecuzione')
+      show('bar','Battuta '+Math.min(16,Math.max(0,1+Math.floor(i/4)))+' / 16')
+      document.querySelectorAll('i').forEach((b,j)=>b.className=i>=-4&&i<64&&(i+4)%4===j?'on':'')
+      const p=(t-offset)*1000/ex.step
+      if(Math.floor(p+.5)!==Math.floor(progress+.5)){progress=p;draw()}
+    },20)
+  }catch(e){console.error(e);finish(e.name==='NotAllowedError'?'Consenti il microfono e riprova':'Audio non disponibile · '+e.name)}
+}
+el('tempo').onchange=el('pattern').onchange=setup
+window.onresize=draw;setup()
+</script></html>
