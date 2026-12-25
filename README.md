@@ -19,6 +19,16 @@
 
 L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
 
+## Esercitarsi con Plettro
+
+**[Apri la guida con cinque esercizi progressivi](docs/esercizi.md)** per allenare il levare, i cambi di corda e la pennata alternata. Trovi i BPM di partenza, le diteggiature e cosa osservare dopo ogni prova.
+
+[![Plettro in ottavi a 80 BPM con grafico degli attacchi e punteggio finale](docs/risultati.png)](docs/esercizi.md#come-leggere-il-grafico)
+
+*Risultato di esempio con pennate simulate. [Vedi la configurazione iniziale](docs/ingresso.png) oppure [scopri come leggere il grafico](docs/esercizi.md#come-leggere-il-grafico).*
+
+Cerchi materiale da suonare? Scegli una diteggiatura dagli [Appunti di Pratica per Chitarra Jazz](https://appunti-pratica-per-chitarra-jazz.readthedocs.io/it/latest/) oppure esplora scale, arpeggi e ritmi negli [Strumenti per la pratica](https://fabsguitarspace.github.io/appunti-strumenti/). Prova lo stesso frammento prima con la guida e poi con il solo clic.
+
 ## Audio e installazione
 
 ### Windows
@@ -81,7 +91,7 @@ Puoi passare a quarti, terzine, sedicesimi o sestine. Il clic e la guida hanno v
 | Blu, valori negativi | La pennata è in anticipo. |
 | Verde, intorno allo zero | La pennata rientra nella tolleranza. |
 | Arancione, valori positivi | La pennata è in ritardo. |
-| Scarto medio | Media degli scarti in valore assoluto, in millisecondi. |
+| Scarto medio | Media degli scarti in millisecondi. Il segno negativo indica una tendenza ad anticipare, quello positivo a ritardare. |
 
 La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi previsti più quelli extra.
 
