@@ -5,10 +5,15 @@
 <h1 align="center">Plettro</h1>
 <p align="center">Allena la precisione ritmica delle tue pennate.</p>
 
-<p align="center">
-  <a href="https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.dmg"><strong>⬇ Scarica Plettro per macOS (DMG) · Apple Silicon (M1 o successivo)</strong></a><br>
-  <a href="https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip">Scarica lo ZIP</a> · <a href="https://github.com/fabsguitarspace/Plettro/releases/latest">Note dell’ultima versione</a>
-</p>
+## Scarica Plettro
+
+| Sistema | Download diretto | Audio |
+| --- | --- | --- |
+| macOS · Apple Silicon (M1 o successivo) | [DMG](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.dmg) · [ZIP](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip) | Core Audio |
+| Windows · x64 | [ZIP portatile](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Windows-x64.zip) | WASAPI e ASIO |
+| Linux · x86-64 | [TAR.GZ](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Linux-x64.tar.gz) | ALSA |
+
+[Note dell’ultima versione](https://github.com/fabsguitarspace/Plettro/releases/latest) · [Impronte SHA-256](https://github.com/fabsguitarspace/Plettro/releases/latest/download/SHA256SUMS.txt)
 
 **Plettro** è un’app desktop per macOS, Windows e Linux che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
 
@@ -16,23 +21,24 @@ L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puo
 
 ## Audio e installazione
 
-| Sistema | Audio | Avvio |
-| --- | --- | --- |
-| macOS Apple Silicon | Core Audio | Apri il DMG indicato sopra. |
-| Windows x64 | WASAPI oppure ASIO | Estrai lo ZIP e avvia `Plettro.exe`. |
-| Linux x86-64 | ALSA | Estrai lo ZIP, poi esegui `tar -xzf Plettro-Linux-x64.tar.gz` e `./plettro`. |
-
-Le build di prova Windows e Linux sono disponibili negli **Artifacts** delle [compilazioni Desktop](https://github.com/fabsguitarspace/Plettro/actions?query=workflow%3ADesktop). Accedi a GitHub e scegli una compilazione completata. I pacchetti di prova scadono dopo 7 giorni. La release v0.1.0 rimane dedicata a macOS.
-
 ### Windows
 
-Plettro parte con WASAPI e usa l’uscita predefinita di Windows. Per usare ASIO installa il driver a 64 bit del produttore della scheda e collega le cuffie alla scheda. A esercizio fermo scegli **ASIO** nel pannello d’ingresso, poi seleziona la scheda e il canale della chitarra. Il clic e la guida escono dai primi due canali della stessa scheda.
+Estrai lo ZIP e avvia **Plettro.exe**. Se Windows segnala che manca `VCRUNTIME140.dll`, installa il [runtime Microsoft Visual C++ per x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-Se la scheda non compare, chiudi le altre applicazioni che la stanno usando e premi **Aggiorna**. Puoi tornare a **WASAPI** in qualsiasi momento a esercizio fermo. Plettro ricorda la sorgente e il canale separatamente per ciascun driver.
+Il pacchetto include **WASAPI** e **ASIO**. WASAPI usa l’uscita predefinita di Windows. Per usare ASIO installa il driver a 64 bit del produttore e collega le cuffie alla scheda. A esercizio fermo scegli **ASIO**, poi seleziona la scheda e il canale della chitarra. Il clic e la guida escono dai primi due canali della stessa scheda.
+
+Se la scheda non compare, chiudi le altre applicazioni che la stanno usando e premi **Aggiorna**. Puoi tornare a WASAPI a esercizio fermo. Plettro ricorda la sorgente e il canale separatamente per ciascun driver.
 
 ### Linux
 
-Il pacchetto di prova è compilato su Ubuntu 24.04 x86-64. Plettro usa le sorgenti disponibili tramite ALSA e l’uscita audio predefinita. Il selettore WASAPI/ASIO compare solo nelle build Windows con supporto ASIO.
+Il pacchetto è compilato e testato su Ubuntu 24.04 x86-64. Apri un terminale nella cartella del download ed esegui questi comandi.
+
+```sh
+tar -xzf Plettro-Linux-x64.tar.gz
+./plettro
+```
+
+Plettro usa le sorgenti disponibili tramite ALSA e l’uscita audio predefinita.
 
 ### macOS
 
@@ -107,3 +113,9 @@ Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, 
 ## Crediti
 
 [Fabrizio's Guitar Space su YouTube](https://www.youtube.com/@fabsguitarspace)
+
+## Licenza
+
+Plettro è distribuito con [GNU GPL versione 3](LICENSE) (GPL-3.0-only), senza garanzia. Le dipendenze mantengono le rispettive licenze.
+
+La [release v0.2.0](https://github.com/fabsguitarspace/Plettro/releases/tag/v0.2.0) include l’archivio dei sorgenti e delle dipendenze. La versione Windows utilizza l’SDK ASIO di Steinberg con licenza GPLv3. ASIO è un marchio di Steinberg Media Technologies GmbH.

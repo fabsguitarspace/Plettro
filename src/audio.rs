@@ -312,7 +312,7 @@ impl Session {
         division: usize,
         guide_percent: u32,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let (source_rate, tick) = load_click()?;
+        let (source_rate, tick) = load_click();
         let tick_peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
         let click_volume = Arc::new(AtomicU32::new(click_percent));
         let control = click_volume.clone();
@@ -567,8 +567,7 @@ fn metronome_volume() {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn load_click() -> Result<(f64, Vec<f32>), hound::Error> {
+fn load_click() -> (f64, Vec<f32>) {
     let rate = 48000.;
     let samples = (0..2880)
         .map(|i| {
@@ -578,39 +577,12 @@ fn load_click() -> Result<(f64, Vec<f32>), hound::Error> {
             (wood * (-100. * t).exp() * (1. - i as f64 / 2879.)) as f32
         })
         .collect();
-    Ok((rate, samples))
+    (rate, samples)
 }
-#[cfg(target_os = "macos")]
-fn load_click() -> Result<(f64, Vec<f32>), hound::Error> {
-    let mut wav = hound::WavReader::new(std::io::Cursor::new(include_bytes!(concat!(
-        env!("OUT_DIR"),
-        "/ping.wav"
-    ))))?;
-    let rate = wav.spec().sample_rate as usize;
-    let channels = wav.spec().channels as usize;
-    // Keep only the first strike, before the second pulse of macOS Ping.
-    let mut tick: Vec<_> = wav
-        .samples::<i16>()
-        .step_by(channels)
-        .take(rate / 10)
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|x| x as f32 / 32768.)
-        .skip_while(|x| x.abs() < 0.015)
-        .take(rate * 60 / 1000)
-        .collect();
-    if tick.is_empty() {
-        return Err(hound::Error::FormatError("Campione del clic vuoto"));
-    }
-    let fade = rate / 100;
-    for (i, x) in tick.iter_mut().rev().take(fade).enumerate() {
-        *x *= i as f32 / fade as f32;
-    }
-    Ok((rate as f64, tick))
-}
+
 #[test]
 fn click_has_immediate_attack_and_silent_tail() {
-    let (rate, tick) = load_click().unwrap();
+    let (rate, tick) = load_click();
     assert!(tick[0].abs() >= 0.015);
     assert_eq!(tick.last(), Some(&0.));
     assert!((tick.len() as f64 / rate - 0.060).abs() < 0.001);
@@ -619,7 +591,7 @@ fn click_has_immediate_attack_and_silent_tail() {
 
 #[test]
 fn guide_matches_grid_and_switches_at_onsets() {
-    let (rate, tick) = load_click().unwrap();
+    let (rate, tick) = load_click();
     let peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
     for division in [1, 2, 3, 4, 6] {
         let control = Arc::new(AtomicU32::new(80));

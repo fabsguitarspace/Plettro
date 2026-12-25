@@ -7,7 +7,7 @@ on:
       asio:
         description: Build Windows with the Steinberg ASIO SDK
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
 jobs:
@@ -31,7 +31,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
       - name: Configure ASIO SDK
-        if: runner.os == 'Windows' && inputs.asio
+        if: runner.os == 'Windows' && (github.event_name == 'push' || inputs.asio)
         shell: pwsh
         run: |
           $zip = "$env:RUNNER_TEMP\asio.zip"
