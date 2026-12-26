@@ -6,7 +6,7 @@ Quanto cambia il tuo tempo quando passi da una corda all’altra? Per scoprirlo,
 
 ## Prima di suonare
 
-1. Collega la chitarra, indossa le cuffie e scegli **Ingresso** e **Canale**. Con ASIO ascolta il clic dalle uscite 1 e 2 della scheda.
+1. Collega la chitarra, indossa le cuffie e collega la sorgente e le uscite del clic in **Routing**.
 2. Seleziona **Pulito** o **Distorto** e parti dalla sensibilità **Media**. Premi **Prova ingresso** e suona otto pennate separate. Controlla che il contatore aumenti di otto, anche sulla corda più grave. Se compare **CLIP**, abbassa il guadagno in ingresso.
 3. Se perdi attacchi, prova una sensibilità più alta. Se ne conti troppi, smorza le corde inutilizzate e prova una sensibilità più bassa. Concludi la prova prima di iniziare.
 4. Attiva **Guida attacchi**. La sentirai già durante i quattro clic di preparazione. Entra sul primo movimento della battuta successiva. Se usi gli oscillatori, il punto verde segue il clic e quello azzurro segue ogni pennata prevista.

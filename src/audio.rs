@@ -1,12 +1,8 @@
-use crate::picking::Picking;
-use cpal::{
-    traits::{DeviceTrait, HostTrait, StreamTrait},
-    Sample, SampleFormat, Stream, StreamInstant,
-};
+use crate::{picking::Picking, Preferences, PATTERNS};
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     mpsc::{sync_channel, Receiver},
-    Arc, OnceLock,
+    Arc, Mutex,
 };
 
 fn click_gain(percent: u32, peak: f32, accent: bool) -> f32 {
@@ -63,71 +59,6 @@ impl Guide {
             * (self.samples[i] + (self.samples[i + 1] - self.samples[i]) * pos.fract() as f32)
     }
 }
-// Keep stream creation, playback and disposal on one thread. CPAL streams
-// never cross threads and a slow driver cannot block the Rune event loop.
-// Do not open the next ASIO stream until the previous driver has released its buffers.
-#[cfg(not(target_os = "macos"))]
-static AUDIO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-pub struct Driver {
-    _stop: std::sync::mpsc::Sender<()>,
-    ready: Arc<AtomicBool>,
-    started: std::time::Instant,
-}
-impl Driver {
-    fn spawn<const N: usize>(
-        failed: Arc<AtomicBool>,
-        build: impl FnOnce() -> Result<[Stream; N], Box<dyn std::error::Error>> + Send + 'static,
-    ) -> std::io::Result<Self> {
-        let (stop, rx) = std::sync::mpsc::channel();
-        let ready = Arc::new(AtomicBool::new(false));
-        let flag = ready.clone();
-        std::thread::Builder::new()
-            .name("Plettro Audio".into())
-            .spawn(move || {
-                let run = || -> Result<(), Box<dyn std::error::Error>> {
-                    #[cfg(not(target_os = "macos"))]
-                    let _guard = AUDIO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-                    if rx
-                        .try_recv()
-                        .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
-                    {
-                        return Ok(());
-                    }
-                    let streams = build()?;
-                    for stream in &streams {
-                        if rx
-                            .try_recv()
-                            .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
-                        {
-                            return Ok(());
-                        }
-                        stream.play()?;
-                    }
-                    flag.store(true, Relaxed);
-                    let _ = rx.recv();
-                    drop(streams);
-                    Ok(())
-                };
-                if let Err(e) = run() {
-                    eprintln!("Audio: {e}");
-                    failed.store(true, Relaxed);
-                }
-            })?;
-        Ok(Self {
-            _stop: stop,
-            ready,
-            started: std::time::Instant::now(),
-        })
-    }
-    pub fn opening(&self) -> bool {
-        !self.ready.load(Relaxed)
-    }
-    pub fn expired(&self) -> bool {
-        self.opening() && self.started.elapsed().as_secs() >= 8
-    }
-}
-// Estimate playback between callbacks instead of stepping the visual cursor
-// once per audio buffer. Use the device timestamps for scoring.
 pub struct PlaybackClock {
     epoch: std::time::Instant,
     zero: std::sync::atomic::AtomicU64,
@@ -153,7 +84,8 @@ impl PlaybackClock {
 pub struct Session {
     pub guide_volume: Arc<AtomicU32>,
     pub click_volume: Arc<AtomicU32>,
-    pub driver: Driver,
+    pub count: Arc<AtomicU32>,
+    slot: Slot,
     pub hits: Receiver<f64>,
     pub elapsed: Arc<PlaybackClock>,
     pub peak: Arc<AtomicU32>,
@@ -161,157 +93,42 @@ pub struct Session {
     pub beat: f64,
     pub offset: f64,
 }
-fn diff(t: StreamInstant, start: StreamInstant) -> f64 {
-    (t.as_nanos() as i128 - start.as_nanos() as i128) as f64 / 1e9
-}
 
-// Negotiate once at stream creation. No resampling or scratch allocation in callbacks.
-macro_rules! native_stream {
-    ($format:expr, $ty:ident, $build:expr) => {
-        match $format {
-            SampleFormat::F32 => {
-                type $ty = f32;
-                $build
+type Render = Box<dyn FnMut(u32, &[f32], &mut [f32]) + Send>;
+#[derive(Clone, Default)]
+pub struct Slot(Arc<Mutex<Option<Render>>>);
+impl Slot {
+    // The JACK thread never waits for the UI. Both outputs are silent at rest.
+    pub fn render(&self, frame: u32, input: &[f32], output: &mut [f32]) {
+        output.fill(0.);
+        if let Ok(mut slot) = self.0.try_lock() {
+            if let Some(render) = slot.as_mut() {
+                render(frame, input, output);
             }
-            SampleFormat::F64 => {
-                type $ty = f64;
-                $build
-            }
-            SampleFormat::I16 => {
-                type $ty = i16;
-                $build
-            }
-            SampleFormat::I24 => {
-                type $ty = cpal::I24;
-                $build
-            }
-            SampleFormat::I32 => {
-                type $ty = i32;
-                $build
-            }
-            _ => return Err("Unsupported audio sample format".into()),
-        }
-    };
-}
-
-#[cfg(not(target_os = "macos"))]
-pub fn devices(asio: bool) -> Inputs {
-    let _guard = AUDIO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    #[cfg(all(windows, feature = "asio"))]
-    let host = if asio {
-        let Ok(host) = cpal::host_from_id(cpal::HostId::Asio) else {
-            return Vec::new();
-        };
-        host
-    } else {
-        cpal::default_host()
-    };
-    #[cfg(not(all(windows, feature = "asio")))]
-    let host = cpal::default_host();
-    let default = if asio {
-        None
-    } else {
-        host.default_input_device().and_then(|d| d.id().ok())
-    };
-    let mut list = Vec::new();
-    if let Ok(devices) = host.input_devices() {
-        for d in devices {
-            let (Ok(desc), Ok(config)) = (d.description(), d.default_input_config()) else {
-                continue;
-            };
-            if asio && d.default_output_config().is_err() {
-                continue;
-            }
-            let channels = config.channels() as usize;
-            list.push((desc.name().to_owned(), (d, channels)));
         }
     }
-    if let Some(id) = default {
-        list.sort_by_key(|(_, (d, _))| d.id().ok().as_ref() != Some(&id));
-    }
-    list
 }
-
-fn output_for(input: &cpal::Device) -> Option<cpal::Device> {
-    #[cfg(all(windows, feature = "asio"))]
-    if matches!(input.as_inner(), cpal::platform::DeviceInner::Asio(_)) {
-        return Some(input.clone());
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.slot.0.lock().unwrap().take();
     }
-    let _ = input;
-    cpal::default_host().default_output_device()
-}
-
-pub type Inputs = Vec<(String, (cpal::Device, usize))>;
-// Query the HAL stream format without constructing an AudioUnit for every
-// installed driver. Only the selected input needs to be opened for playback.
-#[cfg(target_os = "macos")]
-fn input_channels(id: u32) -> Option<usize> {
-    use coreaudio::sys::*;
-    let address = AudioObjectPropertyAddress {
-        mSelector: kAudioDevicePropertyStreamFormat,
-        mScope: kAudioDevicePropertyScopeInput,
-        mElement: 0,
-    };
-    let mut format = std::mem::MaybeUninit::<AudioStreamBasicDescription>::uninit();
-    let mut size = std::mem::size_of::<AudioStreamBasicDescription>() as u32;
-    // SAFETY: this selector returns exactly one ASBD, validated before access.
-    unsafe {
-        let status = AudioObjectGetPropertyData(
-            id,
-            &address,
-            0,
-            std::ptr::null(),
-            &mut size,
-            format.as_mut_ptr().cast(),
-        );
-        if status != 0 || size as usize != std::mem::size_of::<AudioStreamBasicDescription>() {
-            return None;
-        }
-        let count = format.assume_init().mChannelsPerFrame as usize;
-        (count > 0).then_some(count)
-    }
-}
-#[cfg(target_os = "macos")]
-pub fn devices(_asio: bool) -> Inputs {
-    use coreaudio::audio_unit::macos_helpers::{get_audio_device_ids, get_device_name};
-    let host = cpal::default_host();
-    let default = host
-        .default_input_device()
-        .and_then(|d| d.description().ok().map(|x| x.name().to_owned()));
-    let mut list = Vec::new();
-    let ids = get_audio_device_ids().unwrap_or_default();
-    if let Ok(devices) = host.devices() {
-        for d in devices {
-            let Ok(name) = d.description().map(|x| x.name().to_owned()) else {
-                continue;
-            };
-            let Some(channels) = ids.iter().copied().find_map(|id| {
-                if get_device_name(id).ok().as_ref() == Some(&name) {
-                    input_channels(id)
-                } else {
-                    None
-                }
-            }) else {
-                continue;
-            };
-            list.push((name, (d, channels)));
-        }
-    }
-    list.sort_by_key(|(name, _)| Some(name) != default.as_ref());
-    list
 }
 impl Session {
     pub fn start(
-        input: &cpal::Device,
-        channel: usize,
-        bpm: f64,
-        gain: bool,
-        sensitivity: usize,
-        offset: f64,
-        click_percent: u32,
-        division: usize,
-        guide_percent: u32,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+        slot: Slot,
+        p: &Preferences,
+        preview: bool,
+        sample_rate: u32,
+        capture: u32,
+        playback: u32,
+    ) -> Self {
+        let bpm = p.bpm;
+        let division = PATTERNS[p.pattern].1;
+        let click_percent = p.click_percent;
+        let guide_percent = if p.guide { p.guide_percent } else { 0 };
+        let rate = sample_rate as f64;
+        let offset = p.offset / 1000. + (capture as f64 + playback as f64) / rate;
+        let mut detector = Picking::new(sample_rate, p.gain, p.sense);
         let (source_rate, tick) = load_click();
         let tick_peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
         let click_volume = Arc::new(AtomicU32::new(click_percent));
@@ -327,231 +144,112 @@ impl Session {
         let mut last_beat = -1i32;
         let mut volume = 0.;
         let beat = 60. / bpm;
-        let origin = Arc::new(OnceLock::new());
         let elapsed = Arc::new(PlaybackClock::new());
         let peak = Arc::new(AtomicU32::new(0));
         let failed = Arc::new(AtomicBool::new(false));
         let (tx, hits) = sync_channel(256);
-        let input = input.clone();
-        let (peak_out, failed_out, position, guide_out) = (
-            peak.clone(),
-            failed.clone(),
-            elapsed.clone(),
-            guide_volume.clone(),
-        );
-        let driver = Driver::spawn(failed.clone(), move || {
-            let output = output_for(&input).ok_or("Uscita audio assente")?;
-            let ic = input.default_input_config()?;
-            let oc = output.default_output_config()?;
-            if channel >= ic.channels() as usize {
-                return Err("Canale non disponibile".into());
-            }
-            let mut detector = Picking::new(ic.sample_rate(), gain, sensitivity);
-            let mut buf = [0.; 128];
-            let mut n = 0;
-            let mut stamp = 0.;
-            let level = peak.clone();
-            let clock = origin.clone();
-            let err = failed.clone();
-            let ir = ic.sample_rate() as f64;
-            let inch = ic.channels() as usize;
-            // ALSA timestamps are relative to each PCM stream's creation time.
-            #[cfg(target_os = "linux")]
-            let skew = Arc::new(OnceLock::<f64>::new());
-            #[cfg(target_os = "linux")]
-            let input_skew = skew.clone();
-            let mic = native_stream!(
-                ic.sample_format(),
-                T,
-                input.build_input_stream(
-                    ic.config(),
-                    move |data: &[T], info: &cpal::InputCallbackInfo| {
-                        let Some(&start) = clock.get() else { return };
-                        let time = diff(info.timestamp().capture, start);
-                        #[cfg(target_os = "linux")]
-                        let time = time + input_skew.get().copied().unwrap_or_default();
-                        let mut max = 0f32;
-                        for (i, frame) in data.chunks_exact(inch).enumerate() {
-                            if n == 0 {
-                                stamp = time + i as f64 / ir
-                            }
-                            buf[n] = frame[channel].to_sample::<f32>();
-                            max = max.max(buf[n].abs());
-                            n += 1;
-                            if n == 128 {
-                                if let Some(onset) = detector.detect(&buf, stamp) {
-                                    if tx.try_send(onset - 4. * beat - offset).is_err() {
-                                        err.store(true, Relaxed)
-                                    }
-                                }
-                                n = 0;
-                            }
-                        }
-                        level.fetch_max(max.to_bits(), Relaxed);
-                    },
-                    {
-                        let err = failed.clone();
-                        move |_| err.store(true, Relaxed)
-                    },
-                    None,
-                )
-            )?;
-            let or = oc.sample_rate() as f64;
-            let outch = oc.channels() as usize;
-            let pos = elapsed.clone();
-            let err = failed.clone();
-            let speaker = native_stream!(
-                oc.sample_format(),
-                T,
-                output.build_output_stream(
-                    oc.config(),
-                    move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
-                        let timestamp = info.timestamp();
-                        let t = timestamp.playback;
-                        let start = *origin.get_or_init(|| t);
-                        let base = diff(t, start);
-                        pos.anchor(base, diff(t, timestamp.callback));
-                        for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
-                            let now = base + i as f64 / or;
-                            let k = (now / beat).floor();
-                            let speed = if k as usize % 4 == 0 { 1.95 } else { 1.60 };
-                            let pos = (now - k * beat) * source_rate * speed;
-                            let idx = pos as usize;
-                            // Latch the new volume at each onset, never midway through a click.
-                            if k as i32 != last_beat {
-                                last_beat = k as i32;
-                                volume = if (0..68).contains(&last_beat) {
-                                    click_gain(control.load(Relaxed), tick_peak, last_beat % 4 == 0)
-                                } else {
-                                    0.
-                                };
-                            }
-                            let value = if idx + 1 < tick.len() {
-                                tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
-                            } else {
-                                0.
-                            };
-                            let combined = value * volume + guide.sample(now, beat);
-                            // Soft limit only coincident peaks above 85% of full scale.
-                            let excess = combined.abs() - 0.85;
-                            let value = if excess > 0. {
-                                combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
-                            } else {
-                                combined
-                            };
-                            // Do not send clicks to unused outputs on multichannel interfaces.
-                            let (main, other) = frame.split_at_mut(outch.min(2));
-                            main.fill(value.to_sample::<T>());
-                            other.fill(0f32.to_sample::<T>());
-                        }
-                    },
-                    move |_| err.store(true, Relaxed),
-                    None,
-                )
-            )?;
-            #[cfg(target_os = "linux")]
-            {
-                let before = mic.now();
-                let output = speaker.now();
-                let after = mic.now();
-                let _ = skew.set((diff(output, before) + diff(output, after)) * 0.5);
-            }
-            Ok([mic, speaker])
-        })?;
-        Ok(Self {
-            driver,
-            click_volume,
-            guide_volume: guide_out,
-            hits,
-            elapsed: position,
-            peak: peak_out,
-            failed: failed_out,
-            beat,
-            offset,
-        })
-    }
-}
 
-pub struct Preview {
-    pub driver: Driver,
-    pub count: Arc<AtomicU32>,
-    pub peak: Arc<AtomicU32>,
-    pub failed: Arc<AtomicBool>,
-}
-fn channel_peak<T: Sample>(data: &[T], channels: usize, channel: usize) -> f32
-where
-    f32: cpal::FromSample<T>,
-{
-    data.chunks_exact(channels)
-        .map(|frame| frame[channel].to_sample::<f32>().abs())
-        .fold(0., f32::max)
-}
-impl Preview {
-    pub fn start(
-        device: &cpal::Device,
-        channel: usize,
-        gain: bool,
-        sensitivity: usize,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        let peak = Arc::new(AtomicU32::new(0));
-        let failed = Arc::new(AtomicBool::new(false));
-        let level = peak.clone();
-        let err = failed.clone();
         let count = Arc::new(AtomicU32::new(0));
         let counter = count.clone();
-        let device = device.clone();
-        let driver = Driver::spawn(failed.clone(), move || {
-            let config = device.default_input_config()?;
-            let channels = config.channels() as usize;
-            if channel >= channels {
-                return Err("Canale non disponibile".into());
+        let err = failed.clone();
+        let level = peak.clone();
+        let clock = elapsed.clone();
+        let mut buf = [0.; 128];
+        let mut n = 0;
+        let mut origin = None;
+        let mut next = 0;
+        let render = move |frame: u32, input: &[f32], output: &mut [f32]| {
+            let start = *origin.get_or_insert(frame);
+            if frame != next {
+                n = 0;
             }
-            let mut detector = Picking::new(config.sample_rate(), gain, sensitivity);
-            let rate = config.sample_rate() as f64;
-            let mut samples = [0.; 128];
-            let mut index = 0;
-            let mut frames = 0u64;
-            let mic = native_stream!(
-                config.sample_format(),
-                T,
-                device.build_input_stream(
-                    config.config(),
-                    move |data: &[T], _| {
-                        level.fetch_max(channel_peak(data, channels, channel).to_bits(), Relaxed);
-                        for frame in data.chunks_exact(channels) {
-                            samples[index] = frame[channel].to_sample::<f32>();
-                            index += 1;
-                            if index == 128 {
-                                if detector.detect(&samples, frames as f64 / rate).is_some() {
-                                    counter.fetch_add(1, Relaxed);
-                                }
-                                frames += 128;
-                                index = 0;
-                            }
+            next = frame.wrapping_add(input.len() as u32);
+            let base = frame.wrapping_sub(start) as f64 / rate;
+            clock.anchor(base, playback as f64 / rate);
+            let mut max = 0f32;
+            for (i, (&sample, out)) in input.iter().zip(output).enumerate() {
+                let now = base + i as f64 / rate;
+                max = max.max(sample.abs());
+                buf[n] = sample;
+                n += 1;
+                if n == buf.len() {
+                    if let Some(onset) = detector.detect(&buf, now - 127. / rate) {
+                        if preview {
+                            counter.fetch_add(1, Relaxed);
+                        } else if tx.try_send(onset - 4. * beat - offset).is_err() {
+                            err.store(true, Relaxed);
                         }
-                    },
-                    move |_| err.store(true, Relaxed),
-                    None,
-                )
-            )?;
-            Ok([mic])
-        })?;
-        Ok(Self {
-            driver,
-            count,
+                    }
+                    n = 0;
+                }
+                if preview {
+                    continue;
+                }
+                let k = (now / beat).floor();
+                let speed = if (k as usize).is_multiple_of(4) {
+                    1.95
+                } else {
+                    1.60
+                };
+                let pos = (now - k * beat) * source_rate * speed;
+                let idx = pos as usize;
+                // Latch the new volume at each onset, never midway through a click.
+                if k as i32 != last_beat {
+                    last_beat = k as i32;
+                    volume = if (0..68).contains(&last_beat) {
+                        click_gain(control.load(Relaxed), tick_peak, last_beat % 4 == 0)
+                    } else {
+                        0.
+                    };
+                }
+                let value = if idx + 1 < tick.len() {
+                    tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
+                } else {
+                    0.
+                };
+                let combined = value * volume + guide.sample(now, beat);
+                // Soft limit only coincident peaks above 85% of full scale.
+                let excess = combined.abs() - 0.85;
+                let value = if excess > 0. {
+                    combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
+                } else {
+                    combined
+                };
+
+                *out = value;
+            }
+            level.fetch_max(max.to_bits(), Relaxed);
+        };
+        *slot.0.lock().unwrap() = Some(Box::new(render));
+        Self {
+            slot,
+            click_volume,
+            guide_volume,
+            hits,
+            elapsed,
             peak,
             failed,
-        })
+            beat,
+            offset,
+            count,
+        }
     }
 }
 #[test]
-fn separate_input_channels() {
-    let frames = [0.1, -0.5, -0.25, 0.2];
-    assert_eq!(channel_peak(&frames, 2, 0), 0.25);
-    assert_eq!(channel_peak(&frames, 2, 1), 0.5);
-    assert_eq!(channel_peak(&[0.; 12], 2, 1), 0.);
+fn jack_preview_and_stop_are_silent() {
+    let slot = Slot::default();
+    let mut out = [1.; 256];
+    for preview in [true, false] {
+        let session = Session::start(slot.clone(), &Preferences::default(), preview, 48000, 0, 0);
+        slot.render(u32::MAX - 100, &[0.5; 256], &mut out);
+        assert_eq!(out.iter().all(|v| *v == 0.), preview);
+        assert_eq!(f32::from_bits(session.peak.load(Relaxed)), 0.5);
+        slot.render(155, &[0.; 256], &mut out);
+        drop(session);
+        slot.render(411, &[1.; 256], &mut out);
+        assert_eq!(out, [0.; 256]);
+    }
 }
-
 #[test]
 fn metronome_volume() {
     for peak in [0.1, 0.4466858, 1.] {
@@ -608,10 +306,4 @@ fn guide_matches_grid_and_switches_at_onsets() {
         }
         assert_eq!(g.sample(68. * beat + 1e-9, beat), 0.);
     }
-}
-
-#[test]
-fn integer_input_levels() {
-    assert_eq!(channel_peak(&[0i16, -16384, 0, 0], 2, 1), 0.5);
-    assert_eq!(channel_peak(&[i32::MIN, 0], 2, 0), 1.);
 }

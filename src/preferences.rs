@@ -8,14 +8,7 @@ use std::{
 #[serde(default)]
 pub struct Preferences {
     pub language: crate::i18n::Language,
-    #[cfg(windows)]
-    pub asio: bool,
-    #[cfg(windows)]
-    pub other_input: Option<String>,
-    #[cfg(windows)]
-    pub other_channel: usize,
-    pub input: Option<String>,
-    pub channel: usize,
+    pub links: crate::routing::Links,
     pub bpm: f64,
     pub click_percent: u32,
     pub guide: bool,
@@ -31,14 +24,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             language: Default::default(),
-            #[cfg(windows)]
-            asio: false,
-            #[cfg(windows)]
-            other_input: None,
-            #[cfg(windows)]
-            other_channel: 1,
-            input: None,
-            channel: 1,
+            links: Default::default(),
             bpm: 90.,
             click_percent: 70,
             guide: false,
@@ -53,31 +39,6 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
-    pub fn use_asio(&self) -> bool {
-        #[cfg(all(windows, feature = "asio"))]
-        return self.asio;
-        #[cfg(not(all(windows, feature = "asio")))]
-        false
-    }
-    #[cfg(windows)]
-    pub fn set_asio(&mut self, asio: bool) {
-        if self.asio != asio {
-            self.asio = asio;
-            std::mem::swap(&mut self.input, &mut self.other_input);
-            std::mem::swap(&mut self.channel, &mut self.other_channel);
-        }
-    }
-    #[cfg(windows)]
-    fn path() -> io::Result<PathBuf> {
-        let home = std::env::var_os("APPDATA").ok_or_else(|| io::Error::other("APPDATA"))?;
-        Ok(PathBuf::from(home).join("Plettro/preferences.json"))
-    }
-    #[cfg(target_os = "macos")]
-    fn path() -> io::Result<PathBuf> {
-        let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME assente"))?;
-        Ok(PathBuf::from(home).join("Library/Application Support/Plettro/preferences.json"))
-    }
-    #[cfg(target_os = "linux")]
     fn path() -> io::Result<PathBuf> {
         let base = std::env::var_os("XDG_CONFIG_HOME")
             .map(PathBuf::from)
@@ -94,14 +55,6 @@ impl Preferences {
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        #[cfg(windows)]
-        {
-            p.other_channel = p.other_channel.max(1);
-            if !cfg!(feature = "asio") {
-                p.set_asio(false);
-            }
-        }
-        p.channel = p.channel.max(1);
         p.bpm = p.bpm.clamp(40., 200.);
         p.click_percent = p.click_percent.min(100);
         p.guide_percent = p.guide_percent.clamp(1, 100);
@@ -123,15 +76,6 @@ impl Preferences {
         fs::write(&temp, serde_json::to_vec_pretty(self)?)?;
         fs::rename(temp, path)
     }
-    pub fn select<T>(&mut self, devices: &[(String, T)]) -> usize {
-        if self.input.is_none() {
-            self.input = devices.first().map(|d| d.0.clone());
-        }
-        devices
-            .iter()
-            .position(|(name, _)| Some(name) == self.input.as_ref())
-            .unwrap_or(usize::MAX)
-    }
 }
 #[cfg(test)]
 mod tests {
@@ -142,8 +86,7 @@ mod tests {
             std::env::temp_dir().join(format!("plettro-prefs-test-{}.json", std::process::id()));
         let p = Preferences {
             language: crate::i18n::Language::Ja,
-            input: Some("Scarlett 2i2 USB".into()),
-            channel: 2,
+            links: [vec!["PC:capture_1".into()], vec![], vec![]],
             bpm: 153.,
             click_percent: 0,
             guide: true,
@@ -154,16 +97,10 @@ mod tests {
             sense: 2,
             gain: false,
             offset: -13.5,
-            ..Default::default()
         };
         p.write(&path).unwrap();
-        let mut loaded = Preferences::read(&path);
+        let loaded = Preferences::read(&path);
         assert_eq!(loaded, p);
-        let mut devices = vec![("Live".into(), ())];
-        assert_eq!(loaded.select(&devices), usize::MAX);
-        devices.push(("Scarlett 2i2 USB".into(), ()));
-        assert_eq!(loaded.select(&devices), 1);
-        assert_eq!(loaded.channel, 2);
         fs::write(&path, br#"{"pattern":999,"sense":9,"bpm":135}"#).unwrap();
         assert_eq!(
             Preferences::read(&path),
@@ -176,25 +113,4 @@ mod tests {
         assert_eq!(Preferences::read(&path), Preferences::default());
         fs::remove_file(path).unwrap();
     }
-}
-
-#[cfg(all(test, windows, feature = "asio"))]
-#[test]
-fn remember_driver_channels() {
-    let mut p = Preferences {
-        input: Some("Mic".into()),
-        channel: 2,
-        ..Default::default()
-    };
-    p.set_asio(true);
-    assert_eq!(p.channel, 1);
-    assert!(p.input.is_none());
-    p.input = Some("Guitar".into());
-    p.channel = 4;
-    let mut p: Preferences = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
-    assert!(p.use_asio());
-    p.set_asio(false);
-    assert_eq!((p.input.as_deref(), p.channel), (Some("Mic"), 2));
-    p.set_asio(true);
-    assert_eq!((p.input.as_deref(), p.channel), (Some("Guitar"), 4));
 }

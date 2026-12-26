@@ -5,17 +5,7 @@
 <h1 align="center">Plettro</h1>
 <p align="center">Allena la precisione ritmica delle tue pennate.</p>
 
-## Scarica Plettro
-
-| Sistema | Download diretto | Audio |
-| --- | --- | --- |
-| macOS · Apple Silicon (M1 o successivo) | [DMG](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.dmg) · [ZIP](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip) | Core Audio |
-| Windows · x64 | [ZIP portatile](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Windows-x64.zip) | WASAPI e ASIO |
-| Linux · x86-64 | [TAR.GZ](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Linux-x64.tar.gz) | ALSA |
-
-[Note dell’ultima versione](https://github.com/fabsguitarspace/Plettro/releases/latest) · [Impronte SHA-256](https://github.com/fabsguitarspace/Plettro/releases/latest/download/SHA256SUMS.txt)
-
-**Plettro** è un’app desktop per macOS, Windows e Linux che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
+**Plettro** è un’app desktop per Linux che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
 
 L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
 
@@ -29,55 +19,29 @@ L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puo
 
 Cerchi materiale da suonare? Scegli una diteggiatura dagli [Appunti di Pratica per Chitarra Jazz](https://appunti-pratica-per-chitarra-jazz.readthedocs.io/it/latest/) oppure esplora scale, arpeggi e ritmi negli [Strumenti per la pratica](https://fabsguitarspace.github.io/appunti-strumenti/). Prova lo stesso frammento prima con la guida e poi con il solo clic.
 
-## Audio e installazione
+## Installazione su Linux
 
-### Windows
-
-Estrai lo ZIP e avvia **Plettro.exe**. Se Windows segnala che manca `VCRUNTIME140.dll`, installa il [runtime Microsoft Visual C++ per x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-
-Il pacchetto include **WASAPI** e **ASIO**. WASAPI usa l’uscita predefinita di Windows. Per usare ASIO installa il driver a 64 bit del produttore e collega le cuffie alla scheda. A esercizio fermo scegli **ASIO**, poi seleziona la scheda e il canale della chitarra. Il clic e la guida escono dai primi due canali della stessa scheda.
-
-Se la scheda non compare, chiudi le altre applicazioni che la stanno usando e premi **Aggiorna**. Puoi tornare a WASAPI a esercizio fermo. Plettro ricorda la sorgente e il canale separatamente per ciascun driver.
-
-### Linux
-
-Il pacchetto è compilato e testato su Ubuntu 24.04 x86-64. Apri un terminale nella cartella del download ed esegui questi comandi.
+Servono Git, Rust con Cargo, JACK2, X11 e Vulkan. Su Ubuntu installa le dipendenze indicate nel [workflow Linux](.github/workflows/desktop.yml), poi esegui:
 
 ```sh
-tar -xzf Plettro-Linux-x64.tar.gz
-./plettro
+cargo test --locked
+cargo build --release --locked
+./target/release/plettro
 ```
 
-Plettro usa le sorgenti disponibili tramite ALSA e l’uscita audio predefinita.
+## Routing JACK
 
-### macOS
+Come FX-Kit su Linux, Plettro integra il client JACK nel motore Rust. Usa il server condiviso della sessione desktop. Se è fermo, ne chiede l’avvio a jackdbus tramite `gdbus` (su Ubuntu, pacchetti `jackd2` e `libglib2.0-bin`). La chiusura di Plettro lascia il server attivo. Regola frequenza, buffer e driver in QjackCtl o con `jack_control`.
 
-1. Apri il file **Plettro-macOS-arm64.dmg**.
-2. Trascina **Plettro.app** sulla cartella **Applications** nella stessa finestra.
-3. Espelli il volume **Plettro** e apri l’app dalla cartella **Applicazioni** del Mac.
+Premi **Routing**. La scheda **Ingresso** mostra le sorgenti JACK, **Uscite** le destinazioni. Plettro funziona anche con FX-Kit chiuso. Rileva le schede USB e i monitor HDMI/DisplayPort e mostra il nome fisico e il canale. Riutilizza i ponti JACK presenti oppure avvia il proprio ponte Zita quando selezioni una porta libera. Alla disconnessione dell’ultimo canale chiude solo il ponte che ha avviato. Per i ponti e i nomi HDMI servono i pacchetti Ubuntu `zita-ajbridge`, `util-linux` e `alsa-utils` (il comando `amixer` legge soltanto i metadati dei monitor). Puoi aprire subito il pannello con `./target/release/plettro --routing`.
 
-Se preferisci lo ZIP, estrailo e sposta **Plettro.app** in **Applicazioni**. Non serve installare Rust.
+Nella matrice collega una sorgente audio all’ingresso mono e le uscite L e R del metronomo e della guida alle destinazioni desiderate. Premi di nuovo un pulsante attivo per scollegarlo. Più sorgenti collegate vengono sommate da JACK. Plettro non rimanda la chitarra in uscita.
 
-### Se macOS blocca il primo avvio
-
-Plettro non è ancora notarizzata da Apple. Se macOS avvisa che Apple non può verificare l’app, procedi solo se hai scaricato Plettro dalla [pagina ufficiale delle release](https://github.com/fabsguitarspace/Plettro/releases) e ti fidi della fonte.
-
-1. Apri **Plettro** dalla cartella **Applicazioni**. Se compare l’avviso, chiudilo senza spostare l’app nel Cestino.
-2. Dal menu **Apple** scegli **Impostazioni di Sistema → Privacy e sicurezza**.
-3. Scorri fino alla sezione **Sicurezza**. Accanto al messaggio relativo a **Plettro**, fai clic su **Apri comunque**.
-4. Conferma l’apertura e, se richiesto, inserisci la password di accesso al Mac.
-
-Il pulsante **Apri comunque** resta disponibile per circa un’ora dopo il tentativo di apertura. Se non lo vedi, prova ad aprire di nuovo Plettro e torna in **Privacy e sicurezza**.
-
-L’autorizzazione vale solo per Plettro. Le volte successive puoi aprirla con un doppio clic.
-
-> **Attenzione** — Se macOS segnala che l’app è danneggiata o contiene malware, interrompi l’installazione.
-
-[Guida Apple per aprire un’app di uno sviluppatore sconosciuto](https://support.apple.com/it-it/guide/mac-help/mh40616/mac)
+Le porte restano disponibili tra una prova e l’altra. Puoi cambiare i collegamenti durante l’esercizio. Il primo avvio lascia libere le porte `Plettro:in`, `Plettro:out_L` e `Plettro:out_R`. Le scelte fatte in Routing vengono salvate in `$XDG_CONFIG_HOME/plettro/preferences.json` (di norma `~/.config/plettro/preferences.json`). All’avvio Plettro ricollega le porte disponibili per nome. Se il server si ferma, premi **Aggiorna** in Routing per riconnetterti.
 
 ## Primo esercizio
 
-1. Collega la chitarra all’interfaccia audio, seleziona **Ingresso** e **Canale** e premi **Prova ingresso**. Al primo avvio, consenti a Plettro di accedere al microfono.
+1. Collega la chitarra all’interfaccia audio, configura ingresso e uscite in **Routing** e premi **Prova ingresso**.
 2. Controlla il livello mentre suoni. Scegli **Pulito** o **Distorto** e regola la sensibilità in base al segnale.
 3. Imposta **80 BPM** e scegli **Ottavi**. Attiva **Guida attacchi** per ascoltare due pennate di riferimento per ogni clic. Usa le cuffie per evitare che il microfono capti la guida.
 4. Premi **Inizia esercizio**. Ascolta i quattro clic di conteggio, poi suona otto pennate per battuta. In 16 battute avrai eseguito 128 pennate.
@@ -95,27 +59,6 @@ Puoi passare a quarti, terzine, sedicesimi o sestine. Il clic e la guida hanno v
 
 La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi previsti più quelli extra.
 
-## Compilazione su Windows e Linux
-
-Usa Rust stabile e Cargo. La [configurazione di GitHub Actions](.github/workflows/desktop.yml) include i comandi e le dipendenze per entrambi i sistemi.
-
-- **Windows con WASAPI** — Con i Build Tools MSVC esegui `cargo build --release --locked`.
-- **Windows con WASAPI e ASIO** — Configura anche LLVM e l’SDK Steinberg come nel workflow, poi esegui `cargo build --release --locked --features asio`. Il driver della scheda serve sul PC dove suoni.
-- **Linux** — Installa le librerie di sviluppo ALSA, Wayland, X11, xkbcommon e Vulkan, poi esegui `cargo build --release --locked`.
-
-## Compilazione su macOS
-
-Servono Git, Rust con Cargo e gli strumenti da riga di comando di Xcode. L’interfaccia usa [Rune](https://github.com/anomalyco/rune) e l’audio passa attraverso CPAL e Core Audio.
-
-```sh
-git clone https://github.com/fabsguitarspace/Plettro.git
-cd Plettro
-./package.sh
-open Plettro.app
-```
-
-Per eseguire i test usa `cargo test --release --locked`.
-
 ## Lingue
 
 Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, tedesco, cinese semplificato o giapponese. Plettro ricorda la lingua e le impostazioni tra una sessione e l’altra.
@@ -127,5 +70,3 @@ Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, 
 ## Licenza
 
 Plettro è distribuito con [GNU GPL versione 3](LICENSE) (GPL-3.0-only), senza garanzia. Le dipendenze mantengono le rispettive licenze.
-
-La [release v0.2.0](https://github.com/fabsguitarspace/Plettro/releases/tag/v0.2.0) include l’archivio dei sorgenti e delle dipendenze. La versione Windows utilizza l’SDK ASIO di Steinberg con licenza GPLv3. ASIO è un marchio di Steinberg Media Technologies GmbH.

@@ -91,17 +91,236 @@ fn slider(key: &str, w: f32, value: f32, enabled: bool, set: fn(&mut App, f32)) 
         track.opacity(0.45)
     }
 }
+fn status_label(s: &App) -> El {
+    let key = if s.save_error {
+        M::SaveError
+    } else if s.scan.is_some() {
+        M::Scanning
+    } else if s.router.is_none() {
+        M::JackOffline
+    } else if s.route_error
+        || s.router
+            .as_ref()
+            .is_some_and(|r| r.devices.catalogue.failed)
+    {
+        M::RouteError
+    } else if s
+        .router
+        .as_ref()
+        .is_some_and(|r| r.devices.catalogue.pending)
+    {
+        M::Scanning
+    } else {
+        s.status
+    };
+    label(
+        s.prefs.language.text(key),
+        14.,
+        if matches!(
+            key,
+            M::SaveError | M::JackOffline | M::RouteError | M::AudioError
+        ) {
+            LATE
+        } else {
+            LIME
+        },
+    )
+}
+fn jack_info(s: &App) -> String {
+    s.router
+        .as_ref()
+        .map(|r| format!("JACK   ·   {} Hz   ·   {} fr", r.rate, r.buffer))
+        .unwrap_or_else(|| "JACK   ·   —".into())
+}
+fn signal_path(s: &App, r: &crate::routing::Router, w: f32) -> El {
+    let compact = w < 560.;
+    let width = if compact { w } else { (w - 160.) / 2. };
+    let node = |i: usize| {
+        let links = &r.links[i];
+        let value = if links.is_empty() {
+            s.prefs.language.text(M::Unlinked).to_owned()
+        } else {
+            r.summary(i)
+        };
+        line()
+            .w(width)
+            .h(31.)
+            .px(10.)
+            .radius(8.)
+            .fill(CTRL)
+            .child(
+                label(
+                    ["IN", "L", "R"][i],
+                    13.,
+                    if links.is_empty() { GRAY } else { LIME },
+                )
+                .w(24.),
+            )
+            .child(label(value, 13., WHITE).w(width - 56.).truncate_fade())
+    };
+    let outputs = col().gap(4.).child(node(1)).child(node(2));
+    if compact {
+        return col().gap(4.).child(node(0)).child(outputs);
+    }
+    line()
+        .child(node(0))
+        .child(
+            el().w(136.).h(66.).center().radius(10.).fill(PANEL).child(
+                col()
+                    .items_center()
+                    .gap(6.)
+                    .child(label("→   Plettro", 15., LIME))
+                    .child(label(
+                        format!("{}   →", s.prefs.language.text(M::Click)),
+                        13.,
+                        WHITE,
+                    )),
+            ),
+        )
+        .child(outputs)
+}
+fn routing_panel(s: &App, width: f32, height: f32) -> El {
+    let tr = |key| s.prefs.language.text(key);
+    let w = (width - 32.).min(940.);
+    let small = w < 560.;
+    let mut body = col()
+        .w(w)
+        .gap(8.)
+        .pt(16.)
+        .pb(16.)
+        .child(
+            line()
+                .child(label("Routing", 22., LIME))
+                .child(space())
+                .child(button(
+                    "refresh",
+                    tr(M::Refresh),
+                    false,
+                    s.scan.is_none(),
+                    App::refresh,
+                ))
+                .child(button("close-routing", tr(M::Close), false, true, |s| {
+                    s.routing = false;
+                    s.route_error = false;
+                })),
+        )
+        .child(
+            line()
+                .h(32.)
+                .child(label(jack_info(s), 13., GRAY))
+                .child(space()),
+        )
+        .child(line().h(36.).child(status_label(s)));
+    if let Some(r) = &s.router {
+        let ports = &r.ports[s.outputs as usize];
+        body = body.child(signal_path(s, r, w));
+        let count =
+            (((height - if small { 404. } else { 320. }) / 39.).floor() as usize).clamp(4, 20);
+        let pages = ports.len().div_ceil(count).max(1);
+        let page = s.page.min(pages - 1);
+        let tabs = line()
+            .child(button("inputs", tr(M::Input), !s.outputs, true, |s| {
+                s.outputs = false;
+                s.page = 0;
+            }))
+            .child(button("outputs", tr(M::Output), s.outputs, true, |s| {
+                s.outputs = true;
+                s.page = 0;
+            }));
+        let nav = if small {
+            body = body.child(tabs);
+            line()
+        } else {
+            tabs.child(space())
+        };
+        body = body.child(
+            nav.child(button("previous", "‹", false, page > 0, move |s| {
+                s.page = page - 1
+            }))
+            .child(label(format!("{} / {}", page + 1, pages), 13., WHITE))
+            .child(button("next", "›", false, page + 1 < pages, move |s| {
+                s.page = page + 1
+            })),
+        );
+        for peer in ports.iter().skip(page * count).take(count) {
+            let cols = if s.outputs { 1..3 } else { 0..1 };
+            let mut row = line()
+                .key(format!("port-{peer}"))
+                .w_full()
+                .h(31.)
+                .radius(8.)
+                .fill(PANEL)
+                .px(6.)
+                .child(
+                    label(r.devices.catalogue.label(peer), 13., WHITE)
+                        .w(w - 20. - cols.len() as f32 * 76.)
+                        .truncate_fade(),
+                )
+                .child(space());
+            for i in cols {
+                let linked = r.links[i].contains(peer);
+                let on = linked || (!r.available(i, peer) && s.prefs.links[i].contains(peer));
+                let name = peer.clone();
+                let title = format!(
+                    "{} {}",
+                    ["IN", "L", "R"][i],
+                    if linked {
+                        "✓"
+                    } else if on {
+                        "…"
+                    } else {
+                        "+"
+                    }
+                );
+                row = row.child(
+                    button(&format!("route-{peer}-{i}"), &title, on, true, move |s| {
+                        s.connect(i, &name, !on)
+                    })
+                    .w(68.)
+                    .label(format!("{} {title}", r.devices.catalogue.label(peer))),
+                );
+            }
+            body = body.child(row);
+        }
+        let mut legend = if small { col().gap(4.) } else { line() };
+        for i in if s.outputs { 1..3 } else { 0..1 } {
+            let n = r.links[i].len();
+            legend = legend.child(label(
+                format!(
+                    "●  {}  ·  {}",
+                    crate::routing::LOCAL[i],
+                    if n == 0 {
+                        tr(M::Unlinked).to_string()
+                    } else {
+                        n.to_string()
+                    }
+                ),
+                12.,
+                if n > 0 { LIME } else { GRAY },
+            ));
+        }
+        body = body.child(legend);
+    }
+    col()
+        .key("routing-panel")
+        .w_full()
+        .h_full()
+        .fill(BG)
+        .items_center()
+        .scroll(ScrollSpec::default())
+        .child(body)
+}
 fn input_panel(s: &App, w: f32, enabled: bool) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
     let p = &s.prefs;
-    let name = s
-        .devices
-        .get(s.device)
-        .map(|d| d.0.as_str())
-        .unwrap_or(tr(M::Absent));
-    let title = format!("{}  ▾", name.chars().take(31).collect::<String>());
-    let mut panel = col()
+    let input = s
+        .router
+        .as_ref()
+        .map(|r| r.summary(0))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| tr(M::Unlinked).into());
+    let panel = col()
         .w_full()
         .gap(10.)
         .padding(16.)
@@ -109,77 +328,16 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
         .fill(PANEL)
         .child(
             line()
+                .child(button("routing", "Routing", false, true, |s| {
+                    s.languages = false;
+                    s.routing = true;
+                    s.page = 0;
+                }))
                 .child(label(tr(M::Input), 13., GRAY))
-                .child(button("source", &title, false, enabled, |s| {
-                    s.menu = !s.menu
-                }))
-                .child(button("refresh", tr(M::Refresh), false, enabled, |s| {
-                    s.refresh()
-                }))
+                .child(label(input, 13., WHITE).w(w - 465.).truncate_fade())
                 .child(space())
-                .child(label(tr(M::Channel), 13., GRAY))
-                .child(stepper(
-                    "channel",
-                    format!("{} / {}", p.channel, s.channels),
-                    enabled && s.channels > 0,
-                    |s, d| {
-                        s.prefs.channel =
-                            (s.prefs.channel as i32 + d).clamp(1, s.channels as i32) as usize
-                    },
-                )),
+                .child(label(jack_info(s), 13., GRAY)),
         );
-    #[cfg(all(windows, feature = "asio"))]
-    {
-        let mut drivers = line().child(label("Driver", 13., GRAY));
-        for (asio, title) in [(false, "WASAPI"), (true, "ASIO")] {
-            drivers = drivers.child(button(
-                title,
-                title,
-                p.use_asio() == asio,
-                enabled,
-                move |s| {
-                    if s.prefs.use_asio() != asio {
-                        s.prefs.set_asio(asio);
-                        s.devices.clear();
-                        s.device = usize::MAX;
-                        s.channels = 0;
-                        s.meter = Default::default();
-                        s.refresh();
-                    }
-                },
-            ));
-        }
-        panel = panel.child(drivers);
-    }
-    if s.menu && enabled {
-        for (i, (name, _)) in s.devices.iter().enumerate() {
-            panel = panel.child(button(
-                &format!("source-{i}"),
-                name,
-                i == s.device,
-                true,
-                move |s| {
-                    if i != s.device {
-                        s.prefs.channel = 1;
-                    }
-                    s.prefs.input = Some(s.devices[i].0.clone());
-                    s.device = i;
-                    s.check_channel();
-                    s.menu = false;
-                },
-            ))
-        }
-    }
-    if s.scan.is_some() {
-        panel = panel.child(label(tr(M::Scanning), 13., GRAY));
-    } else if s.devices.get(s.device).is_none() {
-        let message = if p.use_asio() && s.devices.is_empty() {
-            M::NoAsio
-        } else {
-            M::Disconnected
-        };
-        panel = panel.child(label(tr(message), 13., LATE));
-    }
     let test = s.preview.is_some();
     let on = test || s.session.is_some();
     let (level, peak, clip) = s.meter.values();
@@ -258,7 +416,7 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
                         "preview",
                         if test { tr(M::StopTest) } else { tr(M::Test) },
                         test,
-                        enabled,
+                        enabled && s.router.is_some(),
                         |s| {
                             if s.preview.take().is_some() {
                                 s.status = if s.done { M::Results } else { M::Ready }
@@ -531,7 +689,7 @@ fn results(s: &App, width: f32) -> El {
         }
     };
     let d = s.last as f32;
-    let mut status = line().child(label(tr(s.status), 15., LIME)).child(space());
+    let mut status = line().h(36.).child(status_label(s)).child(space());
     if let Some(test) = &s.preview {
         status = status
             .child(label(
@@ -751,15 +909,9 @@ fn credits_dialog(s: &App) -> El {
                         true,
                         true,
                         |_| {
-                            if let Err(err) = std::process::Command::new(if cfg!(windows) {
-                                "explorer.exe"
-                            } else if cfg!(target_os = "linux") {
-                                "xdg-open"
-                            } else {
-                                "/usr/bin/open"
-                            })
-                            .arg("https://www.youtube.com/@fabsguitarspace")
-                            .status()
+                            if let Err(err) = std::process::Command::new("xdg-open")
+                                .arg("https://www.youtube.com/@fabsguitarspace")
+                                .status()
                             {
                                 eprintln!("YouTube: {err}");
                             }
@@ -780,9 +932,13 @@ fn credits_dialog(s: &App) -> El {
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
+    if s.routing {
+        let (w, h) = cx.window_size();
+        return routing_panel(s, w, h);
+    }
     let w = (cx.window_size().0 - 48.).clamp(752., 1060.);
     let active = s.session.is_some();
-    let ready = !s.waiting && !s.preview_wait && s.scan.is_none();
+    let ready = s.scan.is_none();
     let mut body = col().w(w).gap(10.).pt(25.).pb(14.).child(
         line()
             .child(el().key("logo").size(36., 36.).pixels(&s.logo))
@@ -800,7 +956,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 !active && ready,
                 |s| {
                     s.languages = false;
-                    s.menu = false;
+
                     s.credits = true;
                 },
             ))
@@ -816,14 +972,11 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                     "start",
                     if active { tr(M::Stop) } else { tr(M::Start) },
                     true,
-                    ready,
-                    |s| {
-                        s.menu = false;
-                        s.toggle()
-                    },
+                    ready && s.router.is_some(),
+                    |s| s.toggle(),
                 )
                 .w(168.)
-                .h(39.),
+                .h(31.),
             ),
     );
     if s.languages {
@@ -846,9 +999,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .child(input_panel(s, w, !active && ready))
         .child(controls(s, !active && ready))
         .child(results(s, w));
-    if s.save_error {
-        body = body.child(label(tr(M::SaveError), 13., LATE))
-    }
+
     body = body.child(label(tr(M::Footer), 12., GRAY));
     let page = col()
         .key("page")
@@ -869,8 +1020,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 #[test]
 fn rune_controls_update_exercise_and_levels() {
     use rune::{Env, Runtime};
-    let mut state = App::default();
-    state.prefs = super::Preferences::default();
+    let mut state = App {
+        prefs: Default::default(),
+        ..Default::default()
+    };
     state.reset();
     let mut rt = Runtime::new(
         state,
@@ -890,7 +1043,7 @@ fn rune_controls_update_exercise_and_levels() {
         "clean",
         "sense-0",
         "offset-minus",
-        "source",
+        "routing",
     ] {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
         assert!((0. ..800.).contains(&x) && (0. ..780.).contains(&y));
@@ -905,14 +1058,16 @@ fn rune_controls_update_exercise_and_levels() {
     assert!(!rt.state.prefs.gain);
     assert_eq!(rt.state.prefs.sense, 0);
     assert_eq!(rt.state.prefs.offset, -1.);
-    assert!(rt.state.menu);
+    assert!(rt.state.routing);
 }
 
 #[test]
 fn independent_visual_switches() {
     use rune::{Env, Runtime};
-    let mut state = App::default();
-    state.prefs = super::Preferences::default();
+    let mut state = App {
+        prefs: Default::default(),
+        ..Default::default()
+    };
     state.prefs.guide = true;
     state.reset();
     let mut rt = Runtime::new(
@@ -963,8 +1118,10 @@ fn strongest_light_at_each_crossing() {
 #[test]
 fn switch_languages_without_resetting_results() {
     use rune::{Env, Runtime};
-    let mut state = App::default();
-    state.prefs = super::Preferences::default();
+    let mut state = App {
+        prefs: Default::default(),
+        ..Default::default()
+    };
     state.reset();
     state.status = M::Results;
     state.done = true;
@@ -997,7 +1154,7 @@ fn switch_languages_without_resetting_results() {
             "show-guide",
             "guide",
             "offset-plus",
-            "channel-plus",
+            "routing",
         ] {
             let (x, y) = rt.find(key).unwrap();
             assert!(
@@ -1032,18 +1189,65 @@ fn credits_open_and_close() {
 }
 
 #[test]
-fn show_only_supported_drivers() {
-    let mut rt = rune::Runtime::new(
-        App::default(),
-        view,
-        (902., 862.),
-        rune::Env {
-            system_dark: true,
-            scale: 1.,
-        },
-    );
-    rt.frame(0.);
-    for key in ["WASAPI", "ASIO"] {
-        assert_eq!(rt.find(key).is_some(), cfg!(all(windows, feature = "asio")));
+#[ignore = "requires an isolated JACK dummy server"]
+fn jack_routing_matrix() {
+    use crate::routing::Router;
+    use rune::{Env, Runtime};
+    assert!(std::env::var("JACK_DEFAULT_SERVER")
+        .unwrap()
+        .starts_with("plettro_test_"));
+    let _other_client = Router::open(Default::default()).unwrap();
+    for size in [(902., 862.), (390., 720.)] {
+        let state = App {
+            prefs: Default::default(),
+            router: Some(Router::open(Default::default()).unwrap()),
+            routing: true,
+            ..Default::default()
+        };
+        let mut rt = Runtime::new(
+            state,
+            view,
+            size,
+            Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        rt.frame(0.);
+        let mut time = 0.;
+        let mut press = |rt: &mut Runtime<App>, key: &str| {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key}"));
+            assert!(x > 0. && x < size.0 && y > 0. && y < size.1);
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            time += 0.1;
+            rt.frame(time);
+        };
+        for key in [
+            "route-system:capture_1-0",
+            "outputs",
+            "route-system:playback_1-1",
+            "route-system:playback_2-2",
+        ] {
+            press(&mut rt, key);
+        }
+        let saved = rt.state.prefs.links.clone();
+        assert_eq!(
+            saved,
+            [
+                vec!["system:capture_1".to_string()],
+                vec!["system:playback_1".into()],
+                vec!["system:playback_2".into()]
+            ]
+        );
+        assert_eq!(rt.state.router.as_ref().unwrap().links, saved);
+        press(&mut rt, "route-system:playback_1-1");
+        assert!(rt.state.router.as_ref().unwrap().links[1].is_empty());
+        drop(rt);
+        let mut router = Router::open(saved.clone()).unwrap();
+        assert_eq!(router.links, saved);
+        router.set(0, &saved[0][0], false).unwrap();
+        router.restore(&saved);
+        assert!(router.links[0].is_empty());
     }
 }

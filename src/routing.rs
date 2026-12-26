@@ -1,0 +1,242 @@
+//! One shared JACK client for routing, preview and exercises.
+use crate::{
+    audio::{Session, Slot},
+    Preferences,
+};
+use jack::{
+    AudioIn, AudioOut, Client, ClientOptions, Control, LatencyType, Port, PortFlags, ProcessScope,
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering::Relaxed},
+    Arc,
+};
+
+pub type Links = [Vec<String>; 3];
+pub const LOCAL: [&str; 3] = ["in", "out_L", "out_R"];
+
+#[derive(Default)]
+struct Events {
+    dirty: AtomicBool,
+    lost: AtomicBool,
+}
+struct Notifications(Arc<Events>);
+impl jack::NotificationHandler for Notifications {
+    unsafe fn shutdown(&mut self, _: jack::ClientStatus, _: &str) {
+        self.0.lost.store(true, Relaxed);
+    }
+    fn graph_reorder(&mut self, _: &Client) -> Control {
+        self.0.dirty.store(true, Relaxed);
+        Control::Continue
+    }
+    fn port_registration(&mut self, _: &Client, _: jack::PortId, _: bool) {
+        self.0.dirty.store(true, Relaxed);
+    }
+}
+struct Processor {
+    input: Port<AudioIn>,
+    left: Port<AudioOut>,
+    right: Port<AudioOut>,
+    slot: Slot,
+}
+impl jack::ProcessHandler for Processor {
+    fn process(&mut self, _: &Client, scope: &ProcessScope) -> Control {
+        let out = self.left.as_mut_slice(scope);
+        self.slot
+            .render(scope.last_frame_time(), self.input.as_slice(scope), out);
+        self.right.as_mut_slice(scope).copy_from_slice(out);
+        Control::Continue
+    }
+}
+
+fn shared_client() -> Result<Client, String> {
+    let open = || Client::new("Plettro", ClientOptions::NO_START_SERVER).map(|p| p.0);
+    if let Ok(c) = open() {
+        return Ok(c);
+    }
+    // Same desktop policy as FX-Kit: keep the user's JACK settings and
+    // leave the shared server running when the application closes.
+    let result = std::process::Command::new("gdbus")
+        .args([
+            "call",
+            "--session",
+            "--dest",
+            "org.jackaudio.service",
+            "--object-path",
+            "/org/jackaudio/Controller",
+            "--method",
+            "org.jackaudio.JackControl.StartServer",
+            "--timeout",
+            "10",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !result.status.success() {
+        return Err(String::from_utf8_lossy(&result.stderr).into_owned());
+    }
+    for _ in 0..50 {
+        if let Ok(c) = open() {
+            return Ok(c);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    Err("JACK timeout".into())
+}
+
+pub struct Router {
+    active: jack::AsyncClient<Notifications, Processor>,
+    events: Arc<Events>,
+    slot: Slot,
+    local: [String; 3],
+    pub devices: crate::devices::Devices,
+    live: [Vec<String>; 2],
+    pub ports: [Vec<String>; 2],
+    pub links: Links,
+    pub rate: u32,
+    pub buffer: u32,
+}
+impl Router {
+    pub fn open(saved: Links) -> Result<Self, Box<dyn std::error::Error>> {
+        let client = shared_client()?;
+        let local = LOCAL.map(|name| format!("{}:{name}", client.name()));
+        let slot = Slot::default();
+        let process = Processor {
+            input: client.register_port(LOCAL[0], AudioIn::default())?,
+            left: client.register_port(LOCAL[1], AudioOut::default())?,
+            right: client.register_port(LOCAL[2], AudioOut::default())?,
+            slot: slot.clone(),
+        };
+        let events = Arc::new(Events::default());
+        let rate = client.sample_rate();
+        let buffer = client.buffer_size();
+        let active = client.activate_async(Notifications(events.clone()), process)?;
+        let mut router = Self {
+            active,
+            events,
+            slot,
+            local,
+            rate,
+            buffer,
+            devices: crate::devices::Devices::new(),
+            live: Default::default(),
+            ports: Default::default(),
+            links: Default::default(),
+        };
+        router.restore(&saved);
+        Ok(router)
+    }
+    // Only restore ports that have just appeared. Never undo an external
+    // disconnection while the peer is still present in the JACK graph.
+    pub fn restore(&mut self, saved: &Links) {
+        let old = std::mem::take(&mut self.live);
+        self.read();
+        let mut connected = false;
+        for (i, names) in saved.iter().enumerate() {
+            for name in names {
+                let side = usize::from(i != 0);
+                if !old[side].contains(name)
+                    && self.live[side].contains(name)
+                    && !self.links[i].contains(name)
+                {
+                    if let Err(e) = self.set(i, name, true) {
+                        eprintln!("JACK {name}: {e}");
+                    } else {
+                        connected = true;
+                    }
+                }
+            }
+        }
+        if connected {
+            self.read();
+        }
+        self.update_devices(saved);
+    }
+    pub fn update_devices(&self, saved: &Links) {
+        self.devices.update(&self.live, saved, self.rate);
+    }
+    pub fn available(&self, i: usize, peer: &str) -> bool {
+        self.live[usize::from(i != 0)]
+            .iter()
+            .any(|name| name == peer)
+    }
+    pub fn summary(&self, i: usize) -> String {
+        self.links[i]
+            .iter()
+            .map(|name| self.devices.catalogue.label(name))
+            .collect::<Vec<_>>()
+            .join(" + ")
+    }
+    pub fn lost(&self) -> bool {
+        self.events.lost.load(Relaxed)
+    }
+    pub fn changed(&self) -> bool {
+        self.devices.changed()
+            || self.events.dirty.load(Relaxed)
+            || self.rate != self.active.as_client().sample_rate()
+            || self.buffer != self.active.as_client().buffer_size()
+    }
+    pub fn read(&mut self) {
+        self.events.dirty.store(false, Relaxed);
+        let c = self.active.as_client();
+        self.rate = c.sample_rate();
+        self.buffer = c.buffer_size();
+        self.devices.poll();
+        self.live = [PortFlags::IS_OUTPUT, PortFlags::IS_INPUT].map(|flags| {
+            let mut ports = c.ports(None, Some("32 bit float mono audio"), flags);
+            ports.retain(|p| !self.local.contains(p));
+            ports.sort();
+            ports
+        });
+        self.links = std::array::from_fn(|i| {
+            c.port_by_name(&self.local[i])
+                .map(|p| p.get_connections())
+                .unwrap_or_default()
+        });
+        self.ports = std::array::from_fn(|side| {
+            let hardware = &self.devices.catalogue.ports[side];
+            let mut names = self.live[side].clone();
+            names.retain(|p| {
+                let client = p.split_once(':').map_or("", |x| x.0);
+                let internal = client.starts_with("FXKit_")
+                    || client.starts_with("TLZoom_Looper")
+                    || client == "TLZoom_Drums";
+                !internal || self.links.iter().any(|connected| connected.contains(p))
+            });
+            names.extend(hardware.keys().cloned());
+            names.sort();
+            names.dedup();
+            names.sort_by_cached_key(|name| {
+                (
+                    !hardware.contains_key(name),
+                    self.devices.catalogue.label(name),
+                )
+            });
+            names
+        });
+    }
+    pub fn set(&self, i: usize, peer: &str, on: bool) -> Result<(), jack::Error> {
+        let c = self.active.as_client();
+        let local = self.local[i].as_str();
+        let (src, dst) = if i == 0 { (peer, local) } else { (local, peer) };
+        if on {
+            c.connect_ports_by_name(src, dst)
+        } else {
+            c.disconnect_ports_by_name(src, dst)
+        }
+    }
+    pub fn start(&self, p: &Preferences, preview: bool) -> Session {
+        let c = self.active.as_client();
+        let delay = |i: usize, mode| {
+            c.port_by_name(&self.local[i])
+                .map_or(0, |p| p.get_latency_range(mode).1)
+        };
+        let playback = delay(1, LatencyType::Playback).max(delay(2, LatencyType::Playback));
+        Session::start(
+            self.slot.clone(),
+            p,
+            preview,
+            c.sample_rate(),
+            delay(0, LatencyType::Capture),
+            playback,
+        )
+    }
+}

@@ -1,3 +1,6 @@
+#[cfg(not(target_os = "linux"))]
+compile_error!("Plettro richiede Linux");
+
 #[derive(Default)]
 pub struct Engine {
     pub notes: Vec<f64>,
