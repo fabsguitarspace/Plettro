@@ -9,6 +9,19 @@
 
 L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
 
+## Versione Linux con JACK
+
+Il ramo [main](https://github.com/somotechsrl/Plettro/tree/main) conserva il progetto originale di [Fabrizio](https://github.com/fabsguitarspace/Plettro). Questo ramo `jack` raccoglie i sorgenti Linux, le [note di modifica](docs/NOTE-LINUX.md) e i [pacchetti .deb](dist/).
+
+**[Scarica Plettro 0.2.1 per Linux amd64](https://github.com/somotechsrl/Plettro/releases/download/v0.2.1-linux/plettro_0.2.1_amd64.deb)** · [Checksum SHA-256](dist/plettro_0.2.1_amd64.deb.sha256)
+
+Su Ubuntu 24.04, nella cartella in cui hai scaricato il pacchetto, esegui
+
+```sh
+sudo apt install ./plettro_0.2.1_amd64.deb
+plettro --routing
+```
+
 ## Esercitarsi con Plettro
 
 **[Apri la guida con cinque esercizi progressivi](docs/esercizi.md)** per allenare il levare, i cambi di corda e la pennata alternata. Trovi i BPM di partenza, le diteggiature e cosa osservare dopo ogni prova.
@@ -19,7 +32,7 @@ L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puo
 
 Cerchi materiale da suonare? Scegli una diteggiatura dagli [Appunti di Pratica per Chitarra Jazz](https://appunti-pratica-per-chitarra-jazz.readthedocs.io/it/latest/) oppure esplora scale, arpeggi e ritmi negli [Strumenti per la pratica](https://fabsguitarspace.github.io/appunti-strumenti/). Prova lo stesso frammento prima con la guida e poi con il solo clic.
 
-## Installazione su Linux
+## Compilazione su Linux
 
 Servono Git, Rust con Cargo, JACK2, X11 e Vulkan. Su Ubuntu installa le dipendenze indicate nel [workflow Linux](.github/workflows/desktop.yml), poi esegui:
 
@@ -28,6 +41,8 @@ cargo test --locked
 cargo build --release --locked
 ./target/release/plettro
 ```
+
+Per generare il pacchetto e il checksum in `dist/`, installa anche `python3`, `binutils`, `dpkg-dev` e `desktop-file-utils`, poi esegui `./packaging/build-deb.py` su Linux amd64.
 
 ## Routing JACK
 

@@ -1,7 +1,7 @@
 name: Desktop
 on:
   push:
-    branches: [main]
+    branches: [jack]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,12 +15,15 @@ jobs:
       - name: Install Linux build tools
         run: |
           sudo apt-get update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y jackd2 libjack-jackd2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 desktop-file-utils dpkg-dev binutils jackd2 libjack-jackd2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
       - name: Build and test Linux
         run: |
           cargo build --release --locked
           cargo test --release --locked
-          tar -czf Plettro-Linux-x64.tar.gz -C target/release plettro
+          ./packaging/build-deb.py
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          echo "DEB=plettro_${version}_amd64.deb" >> "$GITHUB_ENV"
+          dpkg-deb -x "dist/plettro_${version}_amd64.deb" target/package
       - name: Test JACK routing
         env:
           JACK_DEFAULT_SERVER: plettro_test_ci
@@ -37,7 +40,7 @@ jobs:
       - name: Smoke test Linux window
         run: |
           xvfb-run -a bash -ec '
-            target/release/plettro &
+            target/package/usr/bin/plettro &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             for i in {1..30}; do
@@ -49,6 +52,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Plettro-Linux-x64
-          path: Plettro-Linux-x64.tar.gz
+          path: |
+            dist/${{ env.DEB }}
+            dist/${{ env.DEB }}.sha256
           if-no-files-found: error
           retention-days: 7
