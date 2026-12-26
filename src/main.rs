@@ -219,26 +219,46 @@ impl App {
         });
         self.sync_clock();
     }
-    fn connect(&mut self, i: usize, peer: &str, on: bool) {
+    fn connect(&mut self, routes: &[(usize, String)], on: bool) {
         let Some(router) = &mut self.router else {
             return;
         };
         self.route_error = false;
-        if router.available(i, peer) {
-            if let Err(e) = router.set(i, peer, on) {
+        let mut applied = Vec::new();
+        for (i, peer) in routes {
+            if !router.available(*i, peer) || router.links[*i].contains(peer) == on {
+                continue;
+            }
+            if let Err(e) = router.set(*i, peer, on) {
                 eprintln!("Routing: {e}");
+                self.route_error = true;
+                break;
+            }
+            applied.push((*i, peer));
+        }
+        if !applied.is_empty() {
+            router.read();
+            self.route_error |= applied
+                .iter()
+                .any(|(i, name)| router.links[*i].contains(name) != on);
+        }
+        if self.route_error {
+            for (i, peer) in applied {
+                if let Err(e) = router.set(i, peer, !on) {
+                    eprintln!("Routing rollback: {e}");
+                }
             }
             router.read();
-            self.route_error = router.links[i].iter().any(|name| name == peer) != on;
+            return;
         }
-        if !self.route_error {
-            let links = &mut self.prefs.links[i];
+        for (i, peer) in routes {
+            let links = &mut self.prefs.links[*i];
             links.retain(|name| name != peer);
             if on {
-                links.push(peer.into());
+                links.push(peer.clone());
             }
-            router.update_devices(&self.prefs.links);
         }
+        router.update_devices(&self.prefs.links);
     }
     fn sync_clock(&self) {
         self.running.store(

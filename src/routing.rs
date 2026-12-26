@@ -82,6 +82,82 @@ fn shared_client() -> Result<Client, String> {
     Err("JACK timeout".into())
 }
 
+// Match channels only within one JACK client and port family. A missing
+// channel must never shift the following stereo pairs.
+fn partner(name: &str) -> Option<(String, bool)> {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = &name[stem.len()..];
+    if !digits.is_empty() {
+        let n = digits.parse::<u32>().ok()?;
+        if n == 0 {
+            return None;
+        }
+        let left = n % 2 == 1;
+        let other = if left { n.checked_add(1)? } else { n - 1 };
+        let width = if digits.starts_with('0') {
+            digits.len()
+        } else {
+            0
+        };
+        return Some((format!("{stem}{other:0width$}"), left));
+    }
+    let boundary = name.rfind([':', '/', '_', ' ', '-'])? + 1;
+    let (prefix, channel) = name.split_at(boundary);
+    let (mate, left) = match channel {
+        "FL" => ("FR", true),
+        "FR" => ("FL", false),
+        "L" => ("R", true),
+        "R" => ("L", false),
+        "left" => ("right", true),
+        "right" => ("left", false),
+        _ => return None,
+    };
+    Some((format!("{prefix}{mate}"), left))
+}
+
+fn group_ports(names: &[String], outputs: bool) -> Vec<Vec<String>> {
+    let available = names.iter().collect::<std::collections::BTreeSet<_>>();
+    names
+        .iter()
+        .filter_map(|name| {
+            if outputs {
+                if let Some((mate, left)) =
+                    partner(name).filter(|(other, _)| available.contains(other))
+                {
+                    return left.then(|| vec![name.clone(), mate]);
+                }
+            }
+            Some(vec![name.clone()])
+        })
+        .collect()
+}
+
+#[test]
+fn stereo_pairs_preserve_channel_order_and_gaps() {
+    let names = [
+        "A:playback_1",
+        "A:playback_3",
+        "A:playback_4",
+        "B:playback_2",
+        "C:playback_FR",
+        "C:playback_FL",
+        "A:playback_10",
+        "A:playback_9",
+    ]
+    .map(str::to_string);
+    assert_eq!(
+        group_ports(&names, true),
+        vec![
+            vec!["A:playback_1"],
+            vec!["A:playback_3", "A:playback_4"],
+            vec!["B:playback_2"],
+            vec!["C:playback_FL", "C:playback_FR"],
+            vec!["A:playback_9", "A:playback_10"]
+        ]
+    );
+    assert_eq!(group_ports(&names, false).len(), names.len());
+}
+
 pub struct Router {
     active: jack::AsyncClient<Notifications, Processor>,
     events: Arc<Events>,
@@ -89,7 +165,7 @@ pub struct Router {
     local: [String; 3],
     pub devices: crate::devices::Devices,
     live: [Vec<String>; 2],
-    pub ports: [Vec<String>; 2],
+    pub ports: [Vec<Vec<String>>; 2],
     pub links: Links,
     pub rate: u32,
     pub buffer: u32,
@@ -210,7 +286,7 @@ impl Router {
                     self.devices.catalogue.label(name),
                 )
             });
-            names
+            group_ports(&names, side == 1)
         });
     }
     pub fn set(&self, i: usize, peer: &str, on: bool) -> Result<(), jack::Error> {

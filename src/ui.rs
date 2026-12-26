@@ -242,8 +242,30 @@ fn routing_panel(s: &App, width: f32, height: f32) -> El {
                 s.page = page + 1
             })),
         );
-        for peer in ports.iter().skip(page * count).take(count) {
-            let cols = if s.outputs { 1..3 } else { 0..1 };
+        for group in ports.iter().skip(page * count).take(count) {
+            let peer = &group[0];
+            let mut name = r.devices.catalogue.label(peer);
+            let mut actions = Vec::new();
+            if let [left, right] = group.as_slice() {
+                let other = r.devices.catalogue.label(right);
+                let detail = other
+                    .rsplit_once(" · ")
+                    .map_or(other.as_str(), |(_, ch)| ch);
+                name.push_str(&format!("–{detail}"));
+                actions.push(("Stereo", vec![(1, left.clone()), (2, right.clone())]));
+                // Keep pre-existing reversed or duplicated routes removable.
+                for (i, port) in [(2, left), (1, right)] {
+                    if r.links[i].contains(port) || s.prefs.links[i].contains(port) {
+                        actions.push((if i == 1 { "L↔" } else { "R↔" }, vec![(i, port.clone())]));
+                    }
+                }
+            } else if s.outputs {
+                actions.push(("L", vec![(1, peer.clone())]));
+                actions.push(("R", vec![(2, peer.clone())]));
+            } else {
+                actions.push(("IN", vec![(0, peer.clone())]));
+            }
+            let width = if actions.len() == 1 { 104. } else { 68. };
             let mut row = line()
                 .key(format!("port-{peer}"))
                 .w_full()
@@ -252,32 +274,33 @@ fn routing_panel(s: &App, width: f32, height: f32) -> El {
                 .fill(PANEL)
                 .px(6.)
                 .child(
-                    label(r.devices.catalogue.label(peer), 13., WHITE)
-                        .w(w - 20. - cols.len() as f32 * 76.)
+                    label(&name, 13., WHITE)
+                        .w(w - 20. - actions.len() as f32 * (width + 8.))
                         .truncate_fade(),
                 )
                 .child(space());
-            for i in cols {
-                let linked = r.links[i].contains(peer);
-                let on = linked || (!r.available(i, peer) && s.prefs.links[i].contains(peer));
-                let name = peer.clone();
-                let title = format!(
-                    "{} {}",
-                    ["IN", "L", "R"][i],
-                    if linked {
-                        "✓"
-                    } else if on {
-                        "…"
-                    } else {
-                        "+"
-                    }
-                );
+            for (caption, routes) in actions {
+                let linked = routes.iter().all(|(i, p)| r.links[*i].contains(p));
+                let on = routes.iter().all(|(i, p)| {
+                    r.links[*i].contains(p)
+                        || (!r.available(*i, p) && s.prefs.links[*i].contains(p))
+                });
+                let partial = routes.iter().any(|(i, p)| r.links[*i].contains(p));
+                let symbol = if linked {
+                    "✓"
+                } else if on {
+                    "…"
+                } else if partial {
+                    "±"
+                } else {
+                    "+"
+                };
+                let title = format!("{caption} {symbol}");
+                let key = format!("route-{}-{}", routes[0].1, routes[0].0);
                 row = row.child(
-                    button(&format!("route-{peer}-{i}"), &title, on, true, move |s| {
-                        s.connect(i, &name, !on)
-                    })
-                    .w(68.)
-                    .label(format!("{} {title}", r.devices.catalogue.label(peer))),
+                    button(&key, &title, on, true, move |s| s.connect(&routes, !on))
+                        .w(width)
+                        .label(format!("{name} {title}")),
                 );
             }
             body = body.child(row);
@@ -1227,7 +1250,6 @@ fn jack_routing_matrix() {
             "route-system:capture_1-0",
             "outputs",
             "route-system:playback_1-1",
-            "route-system:playback_2-2",
         ] {
             press(&mut rt, key);
         }
@@ -1242,7 +1264,11 @@ fn jack_routing_matrix() {
         );
         assert_eq!(rt.state.router.as_ref().unwrap().links, saved);
         press(&mut rt, "route-system:playback_1-1");
-        assert!(rt.state.router.as_ref().unwrap().links[1].is_empty());
+        assert!(rt.state.router.as_ref().unwrap().links[1..]
+            .iter()
+            .all(Vec::is_empty));
+        assert!(rt.state.prefs.links[1..].iter().all(Vec::is_empty));
+        assert!(rt.find("route-system:playback_2-2").is_none());
         drop(rt);
         let mut router = Router::open(saved.clone()).unwrap();
         assert_eq!(router.links, saved);
