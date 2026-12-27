@@ -1,3 +1,4 @@
+use crate::diagnostics::Trace;
 use crate::picking::Picking;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -75,7 +76,7 @@ pub struct Driver {
 }
 impl Driver {
     fn spawn<const N: usize>(
-        failed: Arc<AtomicBool>,
+        trace: Arc<Trace>,
         build: impl FnOnce() -> Result<[Stream; N], Box<dyn std::error::Error>> + Send + 'static,
     ) -> std::io::Result<Self> {
         let (stop, rx) = std::sync::mpsc::channel();
@@ -94,14 +95,17 @@ impl Driver {
                         return Ok(());
                     }
                     let streams = build()?;
-                    for stream in &streams {
+                    for (i, stream) in streams.iter().enumerate() {
                         if rx
                             .try_recv()
                             .is_err_and(|e| e == std::sync::mpsc::TryRecvError::Disconnected)
                         {
                             return Ok(());
                         }
-                        stream.play()?;
+                        trace.check(
+                            if i == 0 { "input.play" } else { "output.play" },
+                            stream.play(),
+                        )?;
                     }
                     flag.store(true, Relaxed);
                     let _ = rx.recv();
@@ -110,7 +114,10 @@ impl Driver {
                 };
                 if let Err(e) = run() {
                     eprintln!("Audio: {e}");
-                    failed.store(true, Relaxed);
+                    trace.fail(
+                        "driver.open",
+                        e.downcast_ref::<cpal::Error>().map(|e| e.kind()),
+                    );
                 }
             })?;
         Ok(Self {
@@ -157,7 +164,6 @@ pub struct Session {
     pub hits: Receiver<f64>,
     pub elapsed: Arc<PlaybackClock>,
     pub peak: Arc<AtomicU32>,
-    pub failed: Arc<AtomicBool>,
     pub beat: f64,
     pub offset: f64,
 }
@@ -302,6 +308,7 @@ pub fn devices(_asio: bool) -> Inputs {
 }
 impl Session {
     pub fn start(
+        trace: Arc<Trace>,
         input: &cpal::Device,
         channel: usize,
         bpm: f64,
@@ -330,20 +337,20 @@ impl Session {
         let origin = Arc::new(OnceLock::new());
         let elapsed = Arc::new(PlaybackClock::new());
         let peak = Arc::new(AtomicU32::new(0));
-        let failed = Arc::new(AtomicBool::new(false));
         let (tx, hits) = sync_channel(256);
         let input = input.clone();
-        let (peak_out, failed_out, position, guide_out) = (
-            peak.clone(),
-            failed.clone(),
-            elapsed.clone(),
-            guide_volume.clone(),
-        );
-        let driver = Driver::spawn(failed.clone(), move || {
-            let output = output_for(&input).ok_or("Uscita audio assente")?;
-            let ic = input.default_input_config()?;
-            let oc = output.default_output_config()?;
+        let (peak_out, position, guide_out) = (peak.clone(), elapsed.clone(), guide_volume.clone());
+        let driver = Driver::spawn(trace.clone(), move || {
+            let output = output_for(&input).ok_or_else(|| {
+                trace.fail("output.missing", None);
+                "Uscita audio assente"
+            })?;
+            let ic = trace.check("input.config", input.default_input_config())?;
+            trace.input.configure(&ic);
+            let oc = trace.check("output.config", output.default_output_config())?;
+            trace.output.configure(&oc);
             if channel >= ic.channels() as usize {
+                trace.fail("channel.invalid", None);
                 return Err("Canale non disponibile".into());
             }
             let mut detector = Picking::new(ic.sample_rate(), gain, sensitivity);
@@ -352,7 +359,7 @@ impl Session {
             let mut stamp = 0.;
             let level = peak.clone();
             let clock = origin.clone();
-            let err = failed.clone();
+            let err = trace.clone();
             let ir = ic.sample_rate() as f64;
             let inch = ic.channels() as usize;
             // ALSA timestamps are relative to each PCM stream's creation time.
@@ -360,94 +367,111 @@ impl Session {
             let skew = Arc::new(OnceLock::<f64>::new());
             #[cfg(target_os = "linux")]
             let input_skew = skew.clone();
-            let mic = native_stream!(
-                ic.sample_format(),
-                T,
-                input.build_input_stream(
-                    ic.config(),
-                    move |data: &[T], info: &cpal::InputCallbackInfo| {
-                        let Some(&start) = clock.get() else { return };
-                        let time = diff(info.timestamp().capture, start);
-                        #[cfg(target_os = "linux")]
-                        let time = time + input_skew.get().copied().unwrap_or_default();
-                        let mut max = 0f32;
-                        for (i, frame) in data.chunks_exact(inch).enumerate() {
-                            if n == 0 {
-                                stamp = time + i as f64 / ir
-                            }
-                            buf[n] = frame[channel].to_sample::<f32>();
-                            max = max.max(buf[n].abs());
-                            n += 1;
-                            if n == 128 {
-                                if let Some(onset) = detector.detect(&buf, stamp) {
-                                    if tx.try_send(onset - 4. * beat - offset).is_err() {
-                                        err.store(true, Relaxed)
-                                    }
+            let stats = trace.clone();
+            let mic = trace.check(
+                "input.build",
+                native_stream!(
+                    ic.sample_format(),
+                    T,
+                    input.build_input_stream(
+                        ic.config(),
+                        move |data: &[T], info: &cpal::InputCallbackInfo| {
+                            stats.input.block(data.len() / inch, stats.ms());
+                            let Some(&start) = clock.get() else { return };
+                            let time = diff(info.timestamp().capture, start);
+                            #[cfg(target_os = "linux")]
+                            let time = time + input_skew.get().copied().unwrap_or_default();
+                            let mut max = 0f32;
+                            for (i, frame) in data.chunks_exact(inch).enumerate() {
+                                if n == 0 {
+                                    stamp = time + i as f64 / ir
                                 }
-                                n = 0;
+                                buf[n] = frame[channel].to_sample::<f32>();
+                                max = max.max(buf[n].abs());
+                                n += 1;
+                                if n == 128 {
+                                    if let Some(onset) = detector.detect(&buf, stamp) {
+                                        if tx.try_send(onset - 4. * beat - offset).is_err() {
+                                            err.fail("attack.queue", None)
+                                        }
+                                    }
+                                    n = 0;
+                                }
                             }
-                        }
-                        level.fetch_max(max.to_bits(), Relaxed);
-                    },
-                    {
-                        let err = failed.clone();
-                        move |_| err.store(true, Relaxed)
-                    },
-                    None,
-                )
+                            level.fetch_max(max.to_bits(), Relaxed);
+                        },
+                        {
+                            let err = trace.clone();
+                            move |e| err.fail("input.stream", Some(e.kind()))
+                        },
+                        None,
+                    )
+                ),
             )?;
             let or = oc.sample_rate() as f64;
             let outch = oc.channels() as usize;
             let pos = elapsed.clone();
-            let err = failed.clone();
-            let speaker = native_stream!(
-                oc.sample_format(),
-                T,
-                output.build_output_stream(
-                    oc.config(),
-                    move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
-                        let timestamp = info.timestamp();
-                        let t = timestamp.playback;
-                        let start = *origin.get_or_init(|| t);
-                        let base = diff(t, start);
-                        pos.anchor(base, diff(t, timestamp.callback));
-                        for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
-                            let now = base + i as f64 / or;
-                            let k = (now / beat).floor();
-                            let speed = if k as usize % 4 == 0 { 1.95 } else { 1.60 };
-                            let pos = (now - k * beat) * source_rate * speed;
-                            let idx = pos as usize;
-                            // Latch the new volume at each onset, never midway through a click.
-                            if k as i32 != last_beat {
-                                last_beat = k as i32;
-                                volume = if (0..68).contains(&last_beat) {
-                                    click_gain(control.load(Relaxed), tick_peak, last_beat % 4 == 0)
+            let err = trace.clone();
+            let stats = trace.clone();
+            let speaker = trace.check(
+                "output.build",
+                native_stream!(
+                    oc.sample_format(),
+                    T,
+                    output.build_output_stream(
+                        oc.config(),
+                        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+                            stats.output.block(data.len() / outch, stats.ms());
+                            let timestamp = info.timestamp();
+                            let t = timestamp.playback;
+                            let start = *origin.get_or_init(|| t);
+                            let base = diff(t, start);
+                            pos.anchor(base, diff(t, timestamp.callback));
+                            for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
+                                let now = base + i as f64 / or;
+                                let k = (now / beat).floor();
+                                let speed = if k as usize % 4 == 0 { 1.95 } else { 1.60 };
+                                let pos = (now - k * beat) * source_rate * speed;
+                                let idx = pos as usize;
+                                // Latch the new volume at each onset, never midway through a click.
+                                if k as i32 != last_beat {
+                                    last_beat = k as i32;
+                                    stats
+                                        .clicks
+                                        .store((last_beat + 1).clamp(0, 68) as u32, Relaxed);
+                                    volume = if (0..68).contains(&last_beat) {
+                                        click_gain(
+                                            control.load(Relaxed),
+                                            tick_peak,
+                                            last_beat % 4 == 0,
+                                        )
+                                    } else {
+                                        0.
+                                    };
+                                }
+                                let value = if idx + 1 < tick.len() {
+                                    tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
                                 } else {
                                     0.
                                 };
+                                let combined = value * volume + guide.sample(now, beat);
+                                // Soft limit only coincident peaks above 85% of full scale.
+                                let excess = combined.abs() - 0.85;
+                                let value = if excess > 0. {
+                                    combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
+                                } else {
+                                    combined
+                                };
+                                // Do not send clicks to unused outputs on multichannel interfaces.
+                                let (main, other) = frame.split_at_mut(outch.min(2));
+                                main.fill(value.to_sample::<T>());
+                                other.fill(0f32.to_sample::<T>());
                             }
-                            let value = if idx + 1 < tick.len() {
-                                tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
-                            } else {
-                                0.
-                            };
-                            let combined = value * volume + guide.sample(now, beat);
-                            // Soft limit only coincident peaks above 85% of full scale.
-                            let excess = combined.abs() - 0.85;
-                            let value = if excess > 0. {
-                                combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
-                            } else {
-                                combined
-                            };
-                            // Do not send clicks to unused outputs on multichannel interfaces.
-                            let (main, other) = frame.split_at_mut(outch.min(2));
-                            main.fill(value.to_sample::<T>());
-                            other.fill(0f32.to_sample::<T>());
-                        }
-                    },
-                    move |_| err.store(true, Relaxed),
-                    None,
-                )
+                        },
+                        move |e| err.fail("output.stream", Some(e.kind())),
+                        None,
+                    )
+                ),
             )?;
             #[cfg(target_os = "linux")]
             {
@@ -465,7 +489,6 @@ impl Session {
             hits,
             elapsed: position,
             peak: peak_out,
-            failed: failed_out,
             beat,
             offset,
         })
@@ -476,7 +499,6 @@ pub struct Preview {
     pub driver: Driver,
     pub count: Arc<AtomicU32>,
     pub peak: Arc<AtomicU32>,
-    pub failed: Arc<AtomicBool>,
 }
 fn channel_peak<T: Sample>(data: &[T], channels: usize, channel: usize) -> f32
 where
@@ -488,22 +510,24 @@ where
 }
 impl Preview {
     pub fn start(
+        trace: Arc<Trace>,
         device: &cpal::Device,
         channel: usize,
         gain: bool,
         sensitivity: usize,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let peak = Arc::new(AtomicU32::new(0));
-        let failed = Arc::new(AtomicBool::new(false));
         let level = peak.clone();
-        let err = failed.clone();
+        let err = trace.clone();
         let count = Arc::new(AtomicU32::new(0));
         let counter = count.clone();
         let device = device.clone();
-        let driver = Driver::spawn(failed.clone(), move || {
-            let config = device.default_input_config()?;
+        let driver = Driver::spawn(trace.clone(), move || {
+            let config = trace.check("preview.config", device.default_input_config())?;
+            trace.input.configure(&config);
             let channels = config.channels() as usize;
             if channel >= channels {
+                trace.fail("channel.invalid", None);
                 return Err("Canale non disponibile".into());
             }
             let mut detector = Picking::new(config.sample_rate(), gain, sensitivity);
@@ -511,28 +535,36 @@ impl Preview {
             let mut samples = [0.; 128];
             let mut index = 0;
             let mut frames = 0u64;
-            let mic = native_stream!(
-                config.sample_format(),
-                T,
-                device.build_input_stream(
-                    config.config(),
-                    move |data: &[T], _| {
-                        level.fetch_max(channel_peak(data, channels, channel).to_bits(), Relaxed);
-                        for frame in data.chunks_exact(channels) {
-                            samples[index] = frame[channel].to_sample::<f32>();
-                            index += 1;
-                            if index == 128 {
-                                if detector.detect(&samples, frames as f64 / rate).is_some() {
-                                    counter.fetch_add(1, Relaxed);
+            let stats = trace.clone();
+            let mic = trace.check(
+                "input.build",
+                native_stream!(
+                    config.sample_format(),
+                    T,
+                    device.build_input_stream(
+                        config.config(),
+                        move |data: &[T], _| {
+                            stats.input.block(data.len() / channels, stats.ms());
+                            level.fetch_max(
+                                channel_peak(data, channels, channel).to_bits(),
+                                Relaxed,
+                            );
+                            for frame in data.chunks_exact(channels) {
+                                samples[index] = frame[channel].to_sample::<f32>();
+                                index += 1;
+                                if index == 128 {
+                                    if detector.detect(&samples, frames as f64 / rate).is_some() {
+                                        counter.fetch_add(1, Relaxed);
+                                    }
+                                    frames += 128;
+                                    index = 0;
                                 }
-                                frames += 128;
-                                index = 0;
                             }
-                        }
-                    },
-                    move |_| err.store(true, Relaxed),
-                    None,
-                )
+                        },
+                        move |e| err.fail("preview.stream", Some(e.kind())),
+                        None,
+                    )
+                ),
             )?;
             Ok([mic])
         })?;
@@ -540,7 +572,6 @@ impl Preview {
             driver,
             count,
             peak,
-            failed,
         })
     }
 }

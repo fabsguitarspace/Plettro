@@ -13,6 +13,18 @@ pub enum Language {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message {
+    Diagnostics,
+    CopyReport,
+    Copied,
+    CopyError,
+    ShareHint,
+    PrivacyHint,
+    PublicIssue,
+    CheckUpdates,
+    CheckingUpdates,
+    UpToDate,
+    CheckFailed,
+    DownloadUpdate,
     Credits,
     Close,
     Quarter,
@@ -110,6 +122,18 @@ impl Language {
     pub fn text(self, key: Message) -> &'static str {
         // Columns follow the language declaration order.
         let row=match key{
+Message::Diagnostics=>["Diagnostica", "Diagnostics", "Diagnóstico", "Diagnostic", "Diagnose", "诊断", "診断"],
+Message::CopyReport=>["Copia rapporto", "Copy report", "Copiar informe", "Copier le rapport", "Bericht kopieren", "复制报告", "レポートをコピー"],
+Message::Copied=>["Copiato", "Copied", "Copiado", "Copié", "Kopiert", "已复制", "コピー済み"],
+Message::CopyError=>["Copia fallita. Riprova.", "Copy failed. Retry.", "Error al copiar. Reintenta.", "Échec de copie. Réessayez.", "Kopieren fehlgeschlagen", "复制失败，请重试", "コピー失敗。再試行"],
+Message::ShareHint=>["Incolla il rapporto su Discord o GitHub. Aggiungi il modello della scheda e cosa è successo.", "Paste into Discord or GitHub. Add your interface model and what happened.", "Pega el informe en Discord o GitHub. Añade el modelo de la interfaz y lo sucedido.", "Collez sur Discord ou GitHub. Ajoutez le modèle de l’interface et décrivez le problème.", "Auf Discord oder GitHub einfügen. Nenne das Interface und beschreibe den Fehler.", "粘贴到 Discord 或 GitHub，注明声卡型号和问题。", "Discord または GitHub に貼り付け、機種と症状を追記してください。"],
+Message::PrivacyHint=>["Ultima prova audio. Nessuna registrazione o invio automatico.", "Last audio attempt. No recordings or automatic uploads.", "Última prueba de audio. Sin grabaciones ni envíos automáticos.", "Dernier essai audio. Aucun enregistrement ni envoi automatique.", "Letzter Audioversuch. Keine Aufnahme oder automatische Übertragung.", "最近一次音频测试。不会录音或自动上传。", "直近のオーディオテスト。録音や自動送信はありません。"],
+Message::PublicIssue=>["GitHub (pubblico) ↗", "GitHub (public) ↗", "GitHub (público) ↗", "GitHub (public) ↗", "GitHub (öffentlich) ↗", "GitHub（公开）↗", "GitHub（公開）↗"],
+Message::CheckUpdates=>["Verifica aggiornamenti", "Check for updates", "Buscar actualizaciones", "Rechercher des mises à jour", "Nach Updates suchen", "检查更新", "アップデートを確認"],
+Message::CheckingUpdates=>["Verifica in corso…", "Checking…", "Comprobando…", "Vérification…", "Prüfung läuft…", "正在检查…", "確認中…"],
+Message::UpToDate=>["Plettro è aggiornato", "Plettro is up to date", "Plettro está actualizado", "Plettro est à jour", "Plettro ist aktuell", "已是最新版本", "最新版です"],
+Message::CheckFailed=>["Verifica non riuscita", "Check failed", "Error al comprobar", "Échec de la vérification", "Prüfung fehlgeschlagen", "检查失败", "確認できませんでした"],
+Message::DownloadUpdate=>["Scarica", "Download", "Descargar", "Télécharger", "Herunterladen", "下载", "ダウンロード"],
 Message::Credits=>["Crediti","Credits","Créditos","Crédits","Mitwirkende","制作人员","クレジット"],
 Message::Close=>["Chiudi","Close","Cerrar","Fermer","Schließen","关闭","閉じる"],
 Message::Quarter=>["Quarti","Quarter notes","Negras","Noires","Viertel","四分音符","4分音符"],

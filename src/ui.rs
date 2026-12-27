@@ -1,5 +1,6 @@
 use super::{App, Relaxed, PATTERNS};
 use crate::i18n::{Language, Message as M};
+use crate::updates::{self, State as Update};
 use rune::{col, el, row, text, Color, Cx, Drag, El, ScrollSpec, TextStyle};
 const fn rgb(r: f32, g: f32, b: f32) -> Color {
     Color { r, g, b, a: 1. }
@@ -718,6 +719,86 @@ fn results(s: &App, width: f32) -> El {
         .child(chart)
         .child(stats)
 }
+fn open_link(url: &'static str) {
+    let program = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "linux") {
+        "xdg-open"
+    } else {
+        "/usr/bin/open"
+    };
+    std::thread::spawn(move || {
+        if let Err(e) = std::process::Command::new(program).arg(url).status() {
+            eprintln!("Open link: {e}");
+        }
+    });
+}
+
+fn report_dialog(s: &App, report: &str) -> El {
+    let tr = |m| s.prefs.language.text(m);
+    let close = |s: &mut App| s.report = None;
+    let title = tr(M::Diagnostics);
+    let copy_title = tr(match s.copy_ok {
+        None => M::CopyReport,
+        Some(true) => M::Copied,
+        Some(false) => M::CopyError,
+    });
+    let copy = el()
+        .key("copy-report")
+        .role("button")
+        .label(copy_title)
+        .focusable(true)
+        .center()
+        .h(34.)
+        .px(14.)
+        .radius(8.)
+        .fill(LIME)
+        .child(label(copy_title, 14., BG))
+        .on_press(|s: &mut App, tx: &mut rune::Tx| {
+            if let Some(report) = s.report.clone() {
+                tx.copy_then(report, |s: &mut App, result, _| {
+                    s.copy_ok = Some(result.is_ok())
+                });
+            }
+        });
+    let mut preview = col().w_full().gap(6.).padding(14.).fill(BG).radius(10.);
+    for line in report.lines() {
+        preview = preview.child(label(line, 13., WHITE));
+    }
+    let issue = button("issue", tr(M::PublicIssue), false, true, |_| {
+        open_link("https://github.com/fabsguitarspace/Plettro/issues/new?title=Audio%20-%20")
+    });
+    let actions = line().child(copy).child(issue).child(space()).child(button(
+        "close-report",
+        tr(M::Close),
+        false,
+        true,
+        close,
+    ));
+    let dialog = col()
+        .key("report-dialog")
+        .role("dialog")
+        .label(title)
+        .modal(true, close)
+        .w(640.)
+        .padding(22.)
+        .radius(16.)
+        .gap(14.)
+        .fill(PANEL)
+        .child(label(title, 22., LIME))
+        .child(label(tr(M::PrivacyHint), 14., GRAY))
+        .child(preview)
+        .child(label(tr(M::ShareHint), 14., WHITE).w_full().wrap())
+        .child(actions);
+    el().key("diagnostics-backdrop")
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(Color::BLACK.alpha(0.65))
+        .child(dialog)
+}
+
 fn credits_dialog(s: &App) -> El {
     let lang = s.prefs.language;
     let title = lang.text(M::Credits);
@@ -742,7 +823,11 @@ fn credits_dialog(s: &App) -> El {
                 .radius(18.)
                 .border(1., LINE)
                 .child(el().size(64., 64.).pixels(&s.logo))
-                .child(label(format!("Plettro  ·  {title}"), 14., GRAY))
+                .child(label(
+                    format!("Plettro {}  ·  {title}", updates::CURRENT),
+                    14.,
+                    GRAY,
+                ))
                 .child(label("Fabrizio's Guitar Space", 23., WHITE))
                 .child(
                     button(
@@ -750,23 +835,30 @@ fn credits_dialog(s: &App) -> El {
                         "YouTube  ·  @fabsguitarspace  ↗",
                         true,
                         true,
-                        |_| {
-                            if let Err(err) = std::process::Command::new(if cfg!(windows) {
-                                "explorer.exe"
-                            } else if cfg!(target_os = "linux") {
-                                "xdg-open"
-                            } else {
-                                "/usr/bin/open"
-                            })
-                            .arg("https://www.youtube.com/@fabsguitarspace")
-                            .status()
-                            {
-                                eprintln!("YouTube: {err}");
-                            }
-                        },
+                        |_| open_link("https://www.youtube.com/@fabsguitarspace"),
                     )
                     .h(38.),
                 )
+                .child(match &s.updates {
+                    Update::Available(v) => button(
+                        "download-update",
+                        &format!("{} v{v} ↗", lang.text(M::DownloadUpdate)),
+                        true,
+                        true,
+                        |_| open_link(updates::PAGE),
+                    ),
+                    Update::Checking(_) => label(lang.text(M::CheckingUpdates), 14., GRAY),
+                    Update::Failed => label(lang.text(M::CheckFailed), 14., WHITE),
+                    Update::Current => label(lang.text(M::UpToDate), 14., LIME),
+                    Update::Idle => el(),
+                })
+                .child(button(
+                    "check-updates",
+                    lang.text(M::CheckUpdates),
+                    false,
+                    !s.updates.checking(),
+                    |s| s.updates.start(),
+                ))
                 .child(button(
                     "close-credits",
                     lang.text(M::Close),
@@ -787,16 +879,36 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         line()
             .child(el().key("logo").size(36., 36.).pixels(&s.logo))
             .child(label("Plettro", 27., LIME))
-            .child(if w >= 900. {
+            .child(if w >= 1020. {
                 label(tr(M::Title), 14., GRAY)
             } else {
                 el()
             })
             .child(space())
             .child(button(
+                "diagnostics",
+                tr(M::Diagnostics),
+                s.trace.failed(),
+                true,
+                |s| {
+                    let age = if s.session.is_some() || s.preview.is_some() {
+                        format!(" | elapsed={} ms", s.trace.ms())
+                    } else {
+                        String::new()
+                    };
+                    s.report = Some(format!("{}\nUI: {:?}{}", s.trace.report(), s.status, age));
+                    s.copy_ok = None;
+                    s.languages = false;
+                    s.menu = false;
+                },
+            ))
+            .child(button(
                 "credits",
-                tr(M::Credits),
-                false,
+                &match &s.updates {
+                    Update::Available(v) => format!("{} · v{v} ↑", tr(M::Credits)),
+                    _ => tr(M::Credits).to_owned(),
+                },
+                matches!(s.updates, Update::Available(_)),
                 !active && ready,
                 |s| {
                     s.languages = false;
@@ -859,7 +971,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .scroll(ScrollSpec::default())
         .child(body);
     let root = el().w_full().h_full().child(page);
-    if s.credits {
+    if let Some(report) = s.report.as_deref() {
+        root.child(report_dialog(s, report))
+    } else if s.credits {
         root.child(credits_dialog(s))
     } else {
         root
@@ -1011,23 +1125,34 @@ fn switch_languages_without_resetting_results() {
 #[test]
 fn credits_open_and_close() {
     use rune::{Env, Runtime};
-    let mut rt = Runtime::new(
-        App::default(),
-        view,
-        (800., 780.),
-        Env {
-            system_dark: true,
-            scale: 2.,
-        },
-    );
-    rt.frame(0.);
-    for (key, visible) in [("credits", true), ("close-credits", false)] {
-        let (x, y) = rt.find(key).unwrap();
-        rt.pointer_down(x, y);
-        rt.pointer_up(x, y);
-        rt.frame(1. / 60.);
-        assert_eq!(rt.state.credits, visible);
-        assert_eq!(rt.find("youtube").is_some(), visible);
+    for updates in [
+        Update::Current,
+        Update::Available(semver::Version::new(0, 2, 2)),
+    ] {
+        let available = matches!(updates, Update::Available(_));
+        let mut rt = Runtime::new(
+            App {
+                updates,
+                ..App::default()
+            },
+            view,
+            (800., 780.),
+            Env {
+                system_dark: true,
+                scale: 2.,
+            },
+        );
+        rt.frame(0.);
+        for (key, visible) in [("credits", true), ("close-credits", false)] {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1. / 60.);
+            assert_eq!(rt.state.credits, visible);
+            assert_eq!(rt.find("youtube").is_some(), visible);
+            assert_eq!(rt.find("check-updates").is_some(), visible);
+            assert_eq!(rt.find("download-update").is_some(), visible && available);
+        }
     }
 }
 
@@ -1046,4 +1171,40 @@ fn show_only_supported_drivers() {
     for key in ["WASAPI", "ASIO"] {
         assert_eq!(rt.find(key).is_some(), cfg!(all(windows, feature = "asio")));
     }
+}
+
+#[test]
+fn diagnostics_after_failure() {
+    let mut state = App::default();
+    state.status = M::AudioError;
+    state
+        .trace
+        .fail("output.stream", Some(cpal::ErrorKind::DeviceNotAvailable));
+    let mut rt = rune::Runtime::new(
+        state,
+        view,
+        (800., 570.),
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    for key in ["diagnostics", "copy-report", "close-report"] {
+        let (x, y) = rt.find(key).unwrap();
+        assert!((0. ..800.).contains(&x) && (0. ..570.).contains(&y));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        if key == "diagnostics" {
+            assert!(rt
+                .state
+                .report
+                .as_ref()
+                .unwrap()
+                .contains("output.stream DeviceNotAvailable"));
+        }
+    }
+    assert!(rt.state.report.is_none());
+    assert_eq!(rt.state.status, M::AudioError);
 }

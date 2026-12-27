@@ -4,6 +4,9 @@ use i18n::Message as M;
 mod preferences;
 use preferences::Preferences;
 mod audio;
+mod diagnostics;
+mod updates;
+use diagnostics::Trace;
 mod meter;
 #[cfg(target_os = "macos")]
 mod permission;
@@ -38,7 +41,11 @@ struct App {
     running: Arc<AtomicBool>,
     menu: bool,
     languages: bool,
+    updates: updates::State,
     credits: bool,
+    trace: Arc<Trace>,
+    report: Option<String>,
+    copy_ok: Option<bool>,
     logo: rune::Pixels,
     channels: usize,
     waiting: bool,
@@ -67,7 +74,11 @@ impl Default for App {
             running: Default::default(),
             menu: false,
             languages: false,
+            updates: Default::default(),
             credits: false,
+            trace: Arc::new(Trace::new(&prefs, "idle")),
+            report: None,
+            copy_ok: None,
             logo: {
                 let (w, h, bytes) =
                     rune::image::png_rgba_bytes(include_bytes!("../assets/mark.png"))
@@ -115,7 +126,9 @@ impl App {
         self.preview = None;
         self.preview_wait = false;
         self.meter = Default::default();
+        self.trace = Arc::new(Trace::new(&self.prefs, "preview"));
         let Some((_, (dev, _))) = self.devices.get(self.device) else {
+            self.trace.fail("input.missing", None);
             self.status = M::NoInputs;
             return;
         };
@@ -124,9 +137,13 @@ impl App {
                 self.preview_wait = true;
                 self.status = M::PreviewPermission;
             }
-            permission::Access::Denied => self.status = M::Privacy,
+            permission::Access::Denied => {
+                self.trace.fail("permission", None);
+                self.status = M::Privacy
+            }
             permission::Access::Ready => {
                 match audio::Preview::start(
+                    self.trace.clone(),
                     dev,
                     self.prefs.channel - 1,
                     self.prefs.gain,
@@ -137,6 +154,7 @@ impl App {
                         self.status = M::OpeningInput;
                     }
                     Err(e) => {
+                        self.trace.fail("driver.start", None);
                         eprintln!("Audio: {e}");
                         self.status = M::AudioError
                     }
@@ -153,7 +171,9 @@ impl App {
             return;
         }
         self.reset();
+        self.trace = Arc::new(Trace::new(&self.prefs, "exercise"));
         let Some((_, (dev, _))) = self.devices.get(self.device) else {
+            self.trace.fail("input.missing", None);
             self.status = M::NoInputs;
             return;
         };
@@ -165,12 +185,14 @@ impl App {
                 return;
             }
             permission::Access::Denied => {
+                self.trace.fail("permission", None);
                 self.status = M::Privacy;
                 return;
             }
             permission::Access::Ready => {}
         }
         match Session::start(
+            self.trace.clone(),
             dev,
             self.prefs.channel - 1,
             self.prefs.bpm,
@@ -190,6 +212,7 @@ impl App {
                 self.status = M::Opening
             }
             Err(e) => {
+                self.trace.fail("driver.start", None);
                 eprintln!("Audio: {e}");
                 self.status = M::AudioError
             }
@@ -198,7 +221,10 @@ impl App {
     fn poll(&mut self) {
         let Some(s) = &self.session else { return };
 
-        if s.driver.expired() || s.failed.load(Relaxed) {
+        if s.driver.expired() {
+            self.trace.fail("driver.timeout", None);
+        }
+        if self.trace.failed() {
             self.status = M::AudioError;
             self.session = None;
             return;
@@ -231,6 +257,7 @@ impl App {
         }
     }
     fn tick(&mut self, time: f64) {
+        self.updates.poll();
         if let Some(rx) = &self.scan {
             match rx.try_recv() {
                 Ok(inputs) => {
@@ -258,8 +285,9 @@ impl App {
         if self
             .preview
             .as_ref()
-            .is_some_and(|p| p.failed.load(Relaxed) || p.driver.expired())
+            .is_some_and(|p| self.trace.failed() || p.driver.expired())
         {
+            self.trace.fail("preview.timeout", None);
             self.preview = None;
             self.status = M::InputError;
         } else if self.preview.as_ref().is_some_and(|p| !p.driver.opening()) {
@@ -302,7 +330,8 @@ impl App {
     }
     fn sync_clock(&self) {
         self.running.store(
-            self.scan.is_some()
+            self.updates.checking()
+                || self.scan.is_some()
                 || self.session.is_some()
                 || self.preview.is_some()
                 || self.waiting
@@ -346,6 +375,7 @@ impl App {
     }
 }
 fn setup(app: &mut App, wake: rune::Waker) {
+    app.updates.start();
     app.refresh();
     let weak = Arc::downgrade(&app.running);
     std::thread::spawn(move || {

@@ -19,6 +19,12 @@
 
 L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
 
+## Aggiornamenti
+
+Dalla versione 0.2.1, all’avvio Plettro consulta l’API pubblica di GitHub in background. Confronta la versione installata con il tag dell’ultima release stabile secondo SemVer. Se è disponibile una nuova versione, **Crediti** si illumina e mostra il numero della nuova release. Apri **Crediti → Scarica** per scegliere il pacchetto su GitHub.
+
+Puoi ripetere il controllo da **Crediti → Verifica aggiornamenti**. La richiesta non include audio, impostazioni o rapporti diagnostici. Plettro funziona anche offline e non installa aggiornamenti automaticamente.
+
 ## Esercitarsi con Plettro
 
 **[Apri la guida con cinque esercizi progressivi](docs/esercizi.md)** per allenare il levare, i cambi di corda e la pennata alternata. Trovi i BPM di partenza, le diteggiature e cosa osservare dopo ogni prova.
@@ -74,6 +80,16 @@ L’autorizzazione vale solo per Plettro. Le volte successive puoi aprirla con u
 > **Attenzione** — Se macOS segnala che l’app è danneggiata o contiene malware, interrompi l’installazione.
 
 [Guida Apple per aprire un’app di uno sviluppatore sconosciuto](https://support.apple.com/it-it/guide/mac-help/mh40616/mac)
+
+## Segnalare un problema audio
+
+Dalla versione 0.2.1 puoi condividere un rapporto senza registrare la chitarra.
+
+1. Riproduci il problema. Se il conteggio si interrompe, lascia aperta l’app e non avviare un’altra prova.
+2. Premi **Diagnostica** in alto e controlla l’anteprima. **Copia rapporto** mette il testo negli appunti.
+3. Incollalo in un messaggio privato oppure apri [una segnalazione pubblica su GitHub](https://github.com/fabsguitarspace/Plettro/issues/new). Aggiungi modello della scheda, versione del sistema operativo e cosa hai sentito, ad esempio “il conteggio si ferma dopo due clic”.
+
+Plettro conserva in memoria solo i dati tecnici dell’ultimo tentativo. Il conteggio nel rapporto indica i clic generati, che possono differire da quelli effettivamente ascoltati. Il rapporto esclude audio, nomi dei dispositivi e percorsi locali. Nessun dato viene inviato automaticamente.
 
 ## Primo esercizio
 
