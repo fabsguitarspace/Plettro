@@ -8,7 +8,7 @@
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Plettro.icns</string>
 <key>CFBundleDevelopmentRegion</key><string>it</string>
-<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleVersion</key><string>6</string>
 <key>CFBundleShortVersionString</key><string>0.3.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Plettro analizza le pennate della chitarra per misurarne la precisione ritmica. L’audio resta sul Mac.</string>

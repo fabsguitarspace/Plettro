@@ -46,6 +46,8 @@ def build():
     metadata = json.loads(output("cargo", "metadata", "--locked", "--format-version",
                                  "1", "--filter-platform", "x86_64-unknown-linux-gnu"))
     version = next(p["version"] for p in metadata["packages"] if p["name"] == "plettro")
+    # Debian sorts ~ before the final release.
+    version = version.replace("-rc.", "~rc.")
     binary = Path(metadata["target_directory"]) / "release/plettro"
     dest = ROOT / "dist"
     dest.mkdir(exist_ok=True)

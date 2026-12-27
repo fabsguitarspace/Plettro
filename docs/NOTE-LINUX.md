@@ -4,7 +4,7 @@ ALSA è il driver iniziale. Se scegli JACK, Plettro ricorda la scelta e i colleg
 
 ## Pacchetto Debian x86-64
 
-Su Ubuntu 24.04, dalla cartella del pacchetto esegui `sudo apt install ./plettro_0.3.0_amd64.deb`. Per JACK occorrono una libreria compatibile con libjack e un server. Con JACK2 puoi installare `jackd2 qjackctl`. Per le schede aggiuntive installa anche `zita-ajbridge alsa-utils util-linux`.
+Su Ubuntu 24.04, dalla cartella del pacchetto esegui `sudo apt install ./plettro_0.3.0~rc.1_amd64.deb`. Per JACK occorrono una libreria compatibile con libjack e un server. Con JACK2 puoi installare `jackd2 qjackctl`. Per le schede aggiuntive installa anche `zita-ajbridge alsa-utils util-linux`.
 
 Per generare il pacchetto dai sorgenti usa le dipendenze del workflow Desktop, incluse `libasound2-dev libjack-jackd2-dev desktop-file-utils dpkg-dev`, poi esegui `python3 packaging/build-deb.py`. Trovi il pacchetto e il checksum in `dist/`.
 
