@@ -49,15 +49,16 @@ struct App {
     logo: rune::Pixels,
     channels: usize,
     waiting: bool,
+    outputs: audio::Outputs,
+    output_menu: bool,
     devices: audio::Inputs,
-    scan: Option<std::sync::mpsc::Receiver<audio::Inputs>>,
+    scan: Option<std::sync::mpsc::Receiver<(audio::Inputs, audio::Outputs)>>,
     device: usize,
     prefs: Preferences,
     save_error: bool,
     session: Option<Session>,
     engine: Engine,
     last: f64,
-    count: usize,
     status: M,
     beat: f64,
     done: bool,
@@ -87,6 +88,8 @@ impl Default for App {
             },
             channels: 1,
             waiting: false,
+            outputs: vec![],
+            output_menu: false,
             devices,
             scan: None,
             device,
@@ -95,7 +98,6 @@ impl Default for App {
             session: None,
             engine: Engine::new(90., 2, 0.002),
             last: f64::NAN,
-            count: 0,
             status: M::Ready,
             beat: -5.,
             done: false,
@@ -116,7 +118,6 @@ impl App {
             [0.0006, 0.002, 0.007][self.prefs.sense],
         );
         self.last = f64::NAN;
-        self.count = 0;
         self.beat = -5.;
         self.done = false;
         self.meter = Default::default();
@@ -163,9 +164,11 @@ impl App {
         }
     }
     fn toggle(&mut self) {
+        self.output_menu = false;
         self.preview = None;
         self.preview_wait = false;
         if self.session.take().is_some() {
+            self.trace.stopped();
             self.status = M::Stopped;
             self.meter = Default::default();
             return;
@@ -194,6 +197,7 @@ impl App {
         match Session::start(
             self.trace.clone(),
             dev,
+            self.prefs.output.clone(),
             self.prefs.channel - 1,
             self.prefs.bpm,
             self.prefs.gain,
@@ -224,6 +228,7 @@ impl App {
         if s.driver.expired() {
             self.trace.fail("driver.timeout", None);
         }
+        let recovering = self.trace.recovering();
         if self.trace.failed() {
             self.status = M::AudioError;
             self.session = None;
@@ -237,17 +242,28 @@ impl App {
             return;
         };
         self.beat = seconds / s.beat - 4.;
-        for t in s.hits.try_iter() {
+        for event in s.hits.try_iter() {
+            let t = match event {
+                audio::Event::Attack(t) => t,
+                audio::Event::Gap { from, to } => {
+                    self.last = self.engine.exclude(from * 1000., to * 1000.);
+                    self.trace.excluded.store(
+                        (self.engine.notes.len() - self.engine.eligible()) as u32,
+                        Relaxed,
+                    );
+                    continue;
+                }
+            };
             if t < (-0.15f64).max(-self.engine.step / 2000.) || t >= 64. * s.beat {
                 continue;
             }
-            self.count += 1;
+
             let d = self.engine.hit(t * 1000.);
             if d.is_finite() {
                 self.last = d
             }
         }
-        if seconds >= 68. * s.beat + s.offset.max(0.) + 0.12 {
+        if !recovering && seconds >= 68. * s.beat + s.offset.max(0.) + 0.12 {
             self.session = None;
             self.done = true;
             self.status = M::Results;
@@ -260,7 +276,8 @@ impl App {
         self.updates.poll();
         if let Some(rx) = &self.scan {
             match rx.try_recv() {
-                Ok(inputs) => {
+                Ok((inputs, outputs)) => {
+                    self.outputs = outputs;
                     self.devices = inputs;
                     self.device = self.prefs.select(&self.devices);
                     self.check_channel();
@@ -278,6 +295,9 @@ impl App {
         }
         if self.waiting {
             self.toggle();
+        }
+        if self.preview.is_some() {
+            self.trace.recovering();
         }
         if self.preview_wait {
             self.preview_input();
@@ -312,11 +332,12 @@ impl App {
         }
         let (send, recv) = std::sync::mpsc::channel();
         self.scan = Some(recv);
+        self.output_menu = false;
         self.menu = false;
         self.preview = None;
         let asio = self.prefs.use_asio();
         std::thread::spawn(move || {
-            let _ = send.send(audio::devices(asio));
+            let _ = send.send((audio::devices(asio), audio::outputs(asio)));
         });
         self.sync_clock();
     }

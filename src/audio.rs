@@ -157,11 +157,50 @@ impl PlaybackClock {
             .then(|| self.epoch.elapsed().as_secs_f64() - start)
     }
 }
+#[derive(Debug)]
+pub enum Event {
+    Attack(f64),
+    Gap { from: f64, to: f64 },
+}
+#[derive(Default)]
+struct Timeline {
+    end: Option<f64>,
+}
+impl Timeline {
+    // Times are in seconds on the exercise grid, after the count-in and
+    // (only for capture) latency compensation. The flagged block is suspect.
+    fn block(
+        &mut self,
+        start: f64,
+        duration: f64,
+        input: bool,
+        flow: &crate::diagnostics::Flow,
+        trace: &Trace,
+        tx: &std::sync::mpsc::SyncSender<Event>,
+    ) -> bool {
+        let prev = self
+            .end
+            .replace(start + duration)
+            .unwrap_or(start - duration);
+        if !flow.pending() {
+            return false;
+        }
+        let generation = flow.generation();
+        // A pick needs 12 ms of confirmation and up to 40 ms of waveform history.
+        let from = prev.min(start) - if input { 0.016 } else { 0. };
+        let to = prev.max(start + duration) + if input { 0.040 } else { 0. };
+        if tx.try_send(Event::Gap { from, to }).is_err() {
+            trace.fail("gap.queue", None);
+        }
+        flow.resume(generation);
+        true
+    }
+}
 pub struct Session {
     pub guide_volume: Arc<AtomicU32>,
     pub click_volume: Arc<AtomicU32>,
     pub driver: Driver,
-    pub hits: Receiver<f64>,
+    pub hits: Receiver<Event>,
     pub elapsed: Arc<PlaybackClock>,
     pub peak: Arc<AtomicU32>,
     pub beat: f64,
@@ -238,13 +277,36 @@ pub fn devices(asio: bool) -> Inputs {
     list
 }
 
-fn output_for(input: &cpal::Device) -> Option<cpal::Device> {
+pub type Outputs = Vec<(String, String)>;
+pub fn outputs(asio: bool) -> Outputs {
+    if asio {
+        return vec![];
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _guard = AUDIO_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    cpal::default_host()
+        .output_devices()
+        .into_iter()
+        .flatten()
+        .filter_map(|dev| {
+            Some((
+                dev.id().ok()?.to_string(),
+                dev.description().ok()?.name().to_owned(),
+            ))
+        })
+        .collect()
+}
+fn output_for(input: &cpal::Device, id: Option<&str>) -> Option<cpal::Device> {
     #[cfg(all(windows, feature = "asio"))]
     if matches!(input.as_inner(), cpal::platform::DeviceInner::Asio(_)) {
         return Some(input.clone());
     }
     let _ = input;
-    cpal::default_host().default_output_device()
+    let host = cpal::default_host();
+    match id {
+        Some(key) => host.device_by_id(&key.parse().ok()?),
+        None => host.default_output_device(),
+    }
 }
 
 pub type Inputs = Vec<(String, (cpal::Device, usize))>;
@@ -310,6 +372,7 @@ impl Session {
     pub fn start(
         trace: Arc<Trace>,
         input: &cpal::Device,
+        output_id: Option<String>,
         channel: usize,
         bpm: f64,
         gain: bool,
@@ -338,10 +401,13 @@ impl Session {
         let elapsed = Arc::new(PlaybackClock::new());
         let peak = Arc::new(AtomicU32::new(0));
         let (tx, hits) = sync_channel(256);
+        let out_tx = tx.clone();
+        let mut capture = Timeline::default();
+        let mut playback = Timeline::default();
         let input = input.clone();
         let (peak_out, position, guide_out) = (peak.clone(), elapsed.clone(), guide_volume.clone());
         let driver = Driver::spawn(trace.clone(), move || {
-            let output = output_for(&input).ok_or_else(|| {
+            let output = output_for(&input, output_id.as_deref()).ok_or_else(|| {
                 trace.fail("output.missing", None);
                 "Uscita audio assente"
             })?;
@@ -381,6 +447,17 @@ impl Session {
                             let time = diff(info.timestamp().capture, start);
                             #[cfg(target_os = "linux")]
                             let time = time + input_skew.get().copied().unwrap_or_default();
+                            if capture.block(
+                                time - 4. * beat - offset,
+                                (data.len() / inch) as f64 / ir,
+                                true,
+                                &stats.input,
+                                &stats,
+                                &tx,
+                            ) {
+                                n = 0;
+                                detector.reset_gap();
+                            }
                             let mut max = 0f32;
                             for (i, frame) in data.chunks_exact(inch).enumerate() {
                                 if n == 0 {
@@ -391,18 +468,22 @@ impl Session {
                                 n += 1;
                                 if n == 128 {
                                     if let Some(onset) = detector.detect(&buf, stamp) {
-                                        if tx.try_send(onset - 4. * beat - offset).is_err() {
+                                        if tx
+                                            .try_send(Event::Attack(onset - 4. * beat - offset))
+                                            .is_err()
+                                        {
                                             err.fail("attack.queue", None)
                                         }
                                     }
                                     n = 0;
                                 }
                             }
+                            check_channels(&stats, data, inch, channel, max);
                             level.fetch_max(max.to_bits(), Relaxed);
                         },
                         {
                             let err = trace.clone();
-                            move |e| err.fail("input.stream", Some(e.kind()))
+                            move |e| err.stream_error(&err.input, "input.stream", e.kind())
                         },
                         None,
                     )
@@ -426,6 +507,14 @@ impl Session {
                             let t = timestamp.playback;
                             let start = *origin.get_or_init(|| t);
                             let base = diff(t, start);
+                            playback.block(
+                                base - 4. * beat,
+                                (data.len() / outch) as f64 / or,
+                                false,
+                                &stats.output,
+                                &stats,
+                                &out_tx,
+                            );
                             pos.anchor(base, diff(t, timestamp.callback));
                             for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
                                 let now = base + i as f64 / or;
@@ -468,7 +557,7 @@ impl Session {
                                 other.fill(0f32.to_sample::<T>());
                             }
                         },
-                        move |e| err.fail("output.stream", Some(e.kind())),
+                        move |e| err.stream_error(&err.output, "output.stream", e.kind()),
                         None,
                     )
                 ),
@@ -508,6 +597,21 @@ where
         .map(|frame| frame[channel].to_sample::<f32>().abs())
         .fold(0., f32::max)
 }
+fn check_channels<T: Sample>(trace: &Trace, data: &[T], channels: usize, selected: usize, peak: f32)
+where
+    f32: cpal::FromSample<T>,
+{
+    let mut best = (0, 0.);
+    if peak < 0.003 && channels > 1 {
+        for (i, sample) in data.iter().enumerate() {
+            let v = sample.to_sample::<f32>().abs();
+            if v > best.1 && i % channels != selected {
+                best = (i % channels + 1, v);
+            }
+        }
+    }
+    trace.levels(peak, best.0, best.1);
+}
 impl Preview {
     pub fn start(
         trace: Arc<Trace>,
@@ -545,10 +649,15 @@ impl Preview {
                         config.config(),
                         move |data: &[T], _| {
                             stats.input.block(data.len() / channels, stats.ms());
-                            level.fetch_max(
-                                channel_peak(data, channels, channel).to_bits(),
-                                Relaxed,
-                            );
+                            if stats.input.pending() {
+                                let generation = stats.input.generation();
+                                index = 0;
+                                detector.reset_gap();
+                                stats.input.resume(generation);
+                            }
+                            let peak = channel_peak(data, channels, channel);
+                            check_channels(&stats, data, channels, channel, peak);
+                            level.fetch_max(peak.to_bits(), Relaxed);
                             for frame in data.chunks_exact(channels) {
                                 samples[index] = frame[channel].to_sample::<f32>();
                                 index += 1;
@@ -561,7 +670,7 @@ impl Preview {
                                 }
                             }
                         },
-                        move |e| err.fail("preview.stream", Some(e.kind())),
+                        move |e| err.stream_error(&err.input, "preview.stream", e.kind()),
                         None,
                     )
                 ),
@@ -645,4 +754,99 @@ fn guide_matches_grid_and_switches_at_onsets() {
 fn integer_input_levels() {
     assert_eq!(channel_peak(&[0i16, -16384, 0, 0], 2, 1), 0.5);
     assert_eq!(channel_peak(&[i32::MIN, 0], 2, 0), 1.);
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use crate::{App, Preferences, M};
+    #[test]
+    fn wasapi_50_bpm_resumes_and_scores_only_valid_eighths() {
+        let mut app = App::default();
+        app.prefs = Preferences {
+            bpm: 50.,
+            pattern: 1,
+            ..Default::default()
+        };
+        app.reset();
+        let trace = Arc::new(Trace::new(&app.prefs, "exercise"));
+        app.trace = trace.clone();
+        let (tx, hits) = sync_channel(256);
+        let clock = Arc::new(PlaybackClock::new());
+        clock.anchor(38.867, 0.);
+        app.session = Some(Session {
+            driver: Driver {
+                _stop: std::sync::mpsc::channel().0,
+                ready: Arc::new(AtomicBool::new(true)),
+                started: std::time::Instant::now(),
+            },
+            hits,
+            elapsed: clock.clone(),
+            peak: Default::default(),
+            guide_volume: Default::default(),
+            click_volume: Default::default(),
+            beat: 1.2,
+            offset: 0.,
+        });
+        let mut timeline = Timeline::default();
+        let flow = &trace.input;
+        let signal = || trace.stream_error(flow, "input.stream", cpal::ErrorKind::Xrun);
+        let mut block = |t| timeline.block(t, 0.010, true, flow, &trace, &tx);
+        signal();
+        assert!(block(-2.));
+        app.poll();
+        assert_eq!(app.engine.eligible(), 128);
+        assert!(!block(34.05));
+        signal();
+        signal();
+        app.poll();
+        assert!(app.session.is_some() && trace.recovering());
+        assert!(block(34.21));
+        assert!(!block(34.22));
+        app.poll();
+        assert!(!trace.recovering() && !trace.failed());
+        assert_eq!(app.engine.eligible(), 127);
+        for i in 0..128 {
+            tx.send(Event::Attack(i as f64 * 0.6)).unwrap();
+        }
+        app.poll();
+        assert_eq!(app.engine.count(), 127);
+        trace.stream_error(&trace.output, "output.stream", cpal::ErrorKind::Xrun);
+        clock.anchor(82., 0.);
+        app.poll();
+        assert!(!app.done);
+        let mut output = Timeline::default();
+        output.block(60., 0.010, false, &trace.output, &trace, &tx);
+        app.poll();
+        assert!(app.done && app.session.is_none());
+        assert_eq!(app.engine.result()[0], 100.);
+        assert_eq!(app.engine.count(), 126);
+        assert!(trace.report().contains("Excluded notes: 2"));
+        assert_eq!(app.status, M::Results);
+    }
+    #[test]
+    fn persistent_and_non_xrun_errors_are_fatal() {
+        let t = Trace::new(&Preferences::default(), "exercise");
+        t.stream_error(&t.input, "input.stream", cpal::ErrorKind::Xrun);
+
+        assert!(t.recovering_at(t.ms() + 2001) && t.failed());
+        let t = Trace::new(&Preferences::default(), "exercise");
+        t.stream_error(
+            &t.output,
+            "output.stream",
+            cpal::ErrorKind::DeviceNotAvailable,
+        );
+        assert!(t.failed());
+    }
+}
+
+#[test]
+fn silent_first_channel_suggests_second_without_switching() {
+    let t = Trace::new(&crate::Preferences::default(), "preview");
+    let data = [0i32, i32::MAX / 4, 0, 0];
+    check_channels(&t, &data, 2, 0, channel_peak(&data, 2, 0));
+    assert_eq!(t.alternate(), 2);
+    check_channels(&t, &data, 2, 1, channel_peak(&data, 2, 1));
+    assert_eq!(t.alternate(), 0);
+    assert!(outputs(true).is_empty());
 }

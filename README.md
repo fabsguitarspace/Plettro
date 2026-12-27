@@ -37,11 +37,17 @@ Cerchi materiale da suonare? Scegli una diteggiatura dagli [Appunti di Pratica p
 
 ## Audio e installazione
 
+### Controllare il segnale
+
+Con **Prova ingresso** suona qualche pennata. Se il canale scelto è quasi muto ma Plettro rileva segnale su un altro canale, ne mostra il numero. Selezionalo con **Canale** e riprova.
+
+Per verificare se il clic rientra nell’ingresso, azzera il volume della chitarra e avvia un esercizio con la guida. Se il conteggio degli attacchi cresce, prova a disattivare la guida e ad abbassare il clic. Con WASAPI, Core Audio e ALSA puoi anche cambiare **Uscita** senza cambiare l’ingresso. Plettro ricorda la scelta. Se scolleghi l’uscita selezionata, premi **Aggiorna** e seleziona un’altra uscita o **Predefinita di sistema**.
+
 ### Windows
 
 Estrai lo ZIP e avvia **Plettro.exe**. Se Windows segnala che manca `VCRUNTIME140.dll`, installa il [runtime Microsoft Visual C++ per x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 
-Il pacchetto include **WASAPI** e **ASIO**. WASAPI usa l’uscita predefinita di Windows. Per usare ASIO installa il driver a 64 bit del produttore e collega le cuffie alla scheda. A esercizio fermo scegli **ASIO**, poi seleziona la scheda e il canale della chitarra. Il clic e la guida escono dai primi due canali della stessa scheda.
+Il pacchetto include **WASAPI** e **ASIO**. Con WASAPI puoi scegliere l’uscita o lasciare quella predefinita di Windows. Per usare ASIO installa il driver a 64 bit del produttore e collega le cuffie alla scheda. A esercizio fermo scegli **ASIO**, poi seleziona la scheda e il canale della chitarra. Il clic e la guida escono dai primi due canali della stessa scheda.
 
 Se la scheda non compare, chiudi le altre applicazioni che la stanno usando e premi **Aggiorna**. Puoi tornare a WASAPI a esercizio fermo. Plettro ricorda la sorgente e il canale separatamente per ciascun driver.
 
@@ -54,7 +60,7 @@ tar -xzf Plettro-Linux-x64.tar.gz
 ./plettro
 ```
 
-Plettro usa le sorgenti disponibili tramite ALSA e l’uscita audio predefinita.
+Plettro usa le sorgenti disponibili tramite ALSA e permette di scegliere l’uscita audio.
 
 ### macOS
 
@@ -109,7 +115,9 @@ Puoi passare a quarti, terzine, sedicesimi o sestine. Il clic e la guida hanno v
 | Arancione, valori positivi | La pennata è in ritardo. |
 | Scarto medio | Media degli scarti in millisecondi. Il segno negativo indica una tendenza ad anticipare, quello positivo a ritardare. |
 
-La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi previsti più quelli extra.
+La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi valutabili più quelli extra.
+
+Se l’audio si interrompe brevemente (Xrun), l’esercizio continua. Plettro stima l’intervallo compromesso dai tempi dei blocchi audio. Le note la cui finestra di tolleranza si sovrappone a questo intervallo sono indicate in grigio ed escluse dal punteggio. Le pennate nell’intervallo non contano come extra. Se nessuna nota è valutabile, la precisione mostra «—». Se il flusso non riprende entro due secondi, l’esercizio si ferma con un errore audio.
 
 ## Compilazione su Windows e Linux
 
@@ -144,4 +152,4 @@ Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, 
 
 Plettro è distribuito con [GNU GPL versione 3](LICENSE) (GPL-3.0-only), senza garanzia. Le dipendenze mantengono le rispettive licenze.
 
-La [release v0.2.0](https://github.com/fabsguitarspace/Plettro/releases/tag/v0.2.0) include l’archivio dei sorgenti e delle dipendenze. La versione Windows utilizza l’SDK ASIO di Steinberg con licenza GPLv3. ASIO è un marchio di Steinberg Media Technologies GmbH.
+La [release stabile](https://github.com/fabsguitarspace/Plettro/releases/latest) include l’archivio dei sorgenti e delle dipendenze. La versione Windows utilizza l’SDK ASIO di Steinberg con licenza GPLv3. ASIO è un marchio di Steinberg Media Technologies GmbH.

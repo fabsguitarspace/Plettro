@@ -35,6 +35,22 @@ impl Picking {
             last: -1.,
         }
     }
+    pub fn reset_gap(&mut self) {
+        self.history.fill(0.);
+        self.pending = None;
+        self.last = -1.;
+        match &mut self.source {
+            Candidate::Clean(e) => e.reset_detector(),
+            Candidate::Gain(s) => {
+                s.samples.fill(0.);
+                s.floor = 0.;
+                s.cursor = 0;
+                for past in &mut s.past {
+                    past.fill(0.);
+                }
+            }
+        }
+    }
     // Compare the new waveform with the preceding string cycle. A pick
     // disrupts periodicity even if a compressor holds overall level steady.
     fn cycle(&self, end: f64) -> Cycle {
@@ -106,7 +122,42 @@ impl Picking {
             }
             return Cycle::Unknown;
         };
+        // Vibrato changes the period gradually. Check whether the newest
+        // samples can still be explained by a nearby period and a small
+        // phase drift. A pick should break that continuity.
+        if self.smooth_cycle(period, edge, level) {
+            return Cycle::Stable;
+        }
         Cycle::Attack(end - (len - first) as f64 / self.rate)
+    }
+    fn smooth_cycle(&self, period: usize, start: usize, level: f32) -> bool {
+        let x = &self.history;
+        let width = x.len() - start;
+        let radius = (period / 25).max(3);
+        let budget = level * level * 0.00055 * width as f32;
+        // Estimate amplitude decay from the preceding cycle only.
+        let power = |i: usize| x[i - 128..i].iter().map(|v| v * v).sum::<f32>();
+        let scale = (power(start) / power(start - period).max(1e-12))
+            .sqrt()
+            .clamp(0.94, 1.04);
+        for lag in period - radius..=period + radius {
+            for drift in -4..=4 {
+                let mut error = 0.;
+                for i in start..x.len() {
+                    let at = (i - lag) as f32 + drift as f32 * 0.003 * (i - start) as f32;
+                    let j = at as usize;
+                    let estimate = x[j] + (x[j + 1] - x[j]) * at.fract();
+                    error += (x[i] - scale * estimate).powi(2);
+                    if error > budget {
+                        break;
+                    }
+                }
+                if error <= budget {
+                    return true;
+                }
+            }
+        }
+        false
     }
     pub fn detect(&mut self, block: &[f32; 128], stamp: f64) -> Option<f64> {
         let len = self.history.len();
@@ -398,6 +449,41 @@ fn quiet_low_e_decay_is_one_attack() {
             }
             assert_eq!(found.len(), 1, "{gain} {rate} {found:?}");
             assert!((found[0] - 0.05).abs() < 0.004);
+        }
+    }
+}
+
+#[test]
+fn slow_eighths_with_vibrato() {
+    for rate in [44100, 48000, 96000] {
+        for gain in [false, true] {
+            let mut detector = Picking::new(rate, gain, 2);
+            let mut hits = vec![];
+            for frame in 0..(rate as usize * 5 / 128) {
+                let mut block = [0.; 128];
+                for (i, s) in block.iter_mut().enumerate() {
+                    let t = (128 * frame + i) as f64 / rate as f64 - 0.05;
+                    if !(0. ..4.8).contains(&t) {
+                        continue;
+                    }
+                    let age = t % 0.6;
+                    let p = std::f64::consts::TAU * age;
+                    let phase = p * 110. + 0.65 * (p * 5.).sin();
+                    let tone = phase.sin()
+                        + 0.27 * (phase * 3.).sin()
+                        + 0.17 * (phase * 6.).sin()
+                        + 0.08 * (phase * 11.).sin();
+                    let pick = 0.36 * (p * 2460.).sin() * (-age * 310.).exp();
+                    *s = (0.21 * (tone + pick) * (-age * 2.7).exp()) as f32;
+                }
+                if let Some(t) = detector.detect(&block, frame as f64 * 128. / rate as f64) {
+                    hits.push(t);
+                }
+            }
+            assert_eq!(hits.len(), 8, "{rate} Hz gain {gain} {hits:?}");
+            for (i, t) in hits.iter().enumerate() {
+                assert!((t - 0.05 - i as f64 * 0.6).abs() < 0.004);
+            }
         }
     }
 }

@@ -112,6 +112,7 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
             line()
                 .child(label(tr(M::Input), 13., GRAY))
                 .child(button("source", &title, false, enabled, |s| {
+                    s.output_menu = false;
                     s.menu = !s.menu
                 }))
                 .child(button("refresh", tr(M::Refresh), false, enabled, |s| {
@@ -171,6 +172,51 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
             ))
         }
     }
+    if !p.use_asio() {
+        let selected = match &p.output {
+            None => tr(M::SystemDefault),
+            Some(id) => s
+                .outputs
+                .iter()
+                .find(|(key, _)| key == id)
+                .map(|(_, n)| n.as_str())
+                .unwrap_or(tr(M::Absent)),
+        };
+        panel = panel.child(line().child(label(tr(M::Output), 13., GRAY)).child(button(
+            "output",
+            &format!("{}  ▾", selected.chars().take(50).collect::<String>()),
+            false,
+            enabled,
+            |s| {
+                s.menu = false;
+                s.output_menu = !s.output_menu;
+            },
+        )));
+        if enabled && s.output_menu {
+            panel = panel.child(button(
+                "output-default",
+                tr(M::SystemDefault),
+                p.output.is_none(),
+                true,
+                |s| {
+                    s.prefs.output = None;
+                    s.output_menu = false;
+                },
+            ));
+            for (i, (id, name)) in s.outputs.iter().enumerate() {
+                panel = panel.child(button(
+                    &format!("output-{i}"),
+                    name,
+                    p.output.as_ref() == Some(id),
+                    true,
+                    move |s| {
+                        s.prefs.output = Some(s.outputs[i].0.clone());
+                        s.output_menu = false;
+                    },
+                ));
+            }
+        }
+    }
     if s.scan.is_some() {
         panel = panel.child(label(tr(M::Scanning), 13., GRAY));
     } else if s.devices.get(s.device).is_none() {
@@ -184,6 +230,13 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
     let test = s.preview.is_some();
     let on = test || s.session.is_some();
     let (level, peak, clip) = s.meter.values();
+    if on && s.trace.alternate() != 0 {
+        panel = panel.child(label(
+            format!("{} {}", tr(M::OtherChannel), s.trace.alternate()),
+            14.,
+            LIME,
+        ));
+    }
     let width = w - 32. - 250.;
     let mut meter = el().size(width, 28.);
     for i in 0..60 {
@@ -614,7 +667,9 @@ fn results(s: &App, width: f32) -> El {
     };
     for (i, &hit) in s.engine.notes.iter().enumerate() {
         let f = (i as f32 + 0.5) / s.engine.notes.len() as f32;
-        if hit.is_finite() {
+        if s.engine.excluded(i) {
+            chart = chart.child(el().size(2., 16.).absolute(f * w, 27.).fill(GRAY));
+        } else if hit.is_finite() {
             chart = chart.child(
                 el().size(5., 5.)
                     .radius(2.5)
@@ -634,8 +689,15 @@ fn results(s: &App, width: f32) -> El {
     let [score, good, missing, extra, mean] = s.engine.result();
     let mut stats = line().justify_between();
     for (i, (name, value)) in [
-        (tr(M::Accuracy), format!("{score}%")),
-        (tr(M::OnTime), format!("{good} / {}", s.engine.notes.len())),
+        (
+            tr(M::Accuracy),
+            if score.is_finite() {
+                format!("{score}%")
+            } else {
+                "—".to_owned()
+            },
+        ),
+        (tr(M::OnTime), format!("{good} / {}", s.engine.eligible())),
         (tr(M::Missed), format!("{missing} / {extra}")),
         (
             tr(M::Mean),
@@ -712,10 +774,27 @@ fn results(s: &App, width: f32) -> El {
             line()
                 .pt(5.)
                 .child(label(tr(M::History), 15., WHITE))
-                .child(label(format!("{}  {}", tr(M::Count), s.count), 13., GRAY))
+                .child(label(
+                    format!("{}  {}", tr(M::Count), s.engine.count()),
+                    13.,
+                    GRAY,
+                ))
                 .child(space())
                 .child(label(tr(M::Above), 12., GRAY)),
         )
+        .child(if s.engine.eligible() < s.engine.notes.len() {
+            label(
+                format!(
+                    "Xrun · {} {}",
+                    tr(M::Excluded),
+                    s.engine.notes.len() - s.engine.eligible()
+                ),
+                13.,
+                GRAY,
+            )
+        } else {
+            el()
+        })
         .child(chart)
         .child(stats)
 }
@@ -1207,4 +1286,31 @@ fn diagnostics_after_failure() {
     }
     assert!(rt.state.report.is_none());
     assert_eq!(rt.state.status, M::AudioError);
+}
+
+#[test]
+fn output_selection_and_restore_default() {
+    let mut state = App::default();
+    state.prefs = super::Preferences::default();
+    state.outputs = vec![("out-1".into(), "Headphones".into())];
+    let mut rt = rune::Runtime::new(
+        state,
+        view,
+        (902., 862.),
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    for key in ["output", "output-0", "output", "output-default"] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        if key == "output-0" {
+            assert_eq!(rt.state.prefs.output.as_deref(), Some("out-1"));
+        }
+    }
+    assert!(rt.state.prefs.output.is_none());
 }

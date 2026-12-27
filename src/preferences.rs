@@ -14,6 +14,7 @@ pub struct Preferences {
     pub other_input: Option<String>,
     #[cfg(windows)]
     pub other_channel: usize,
+    pub output: Option<String>,
     pub input: Option<String>,
     pub channel: usize,
     pub bpm: f64,
@@ -37,6 +38,7 @@ impl Default for Preferences {
             other_input: None,
             #[cfg(windows)]
             other_channel: 1,
+            output: None,
             input: None,
             channel: 1,
             bpm: 90.,
@@ -142,6 +144,7 @@ mod tests {
             std::env::temp_dir().join(format!("plettro-prefs-test-{}.json", std::process::id()));
         let p = Preferences {
             language: crate::i18n::Language::Ja,
+            output: Some("usb:out".into()),
             input: Some("Scarlett 2i2 USB".into()),
             channel: 2,
             bpm: 153.,
