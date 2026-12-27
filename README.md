@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | macOS · Apple Silicon (M1 o successivo) | [DMG](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.dmg) · [ZIP](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip) | Core Audio |
 | Windows · x64 | [ZIP portatile](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Windows-x64.zip) | WASAPI e ASIO |
-| Linux · x86-64 | [TAR.GZ](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Linux-x64.tar.gz) | ALSA |
+| Linux · x86-64 | [TAR.GZ](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Linux-x64.tar.gz) | ALSA e JACK |
 
 [Note dell’ultima versione](https://github.com/fabsguitarspace/Plettro/releases/latest) · [Impronte SHA-256](https://github.com/fabsguitarspace/Plettro/releases/latest/download/SHA256SUMS.txt)
 
@@ -47,6 +47,8 @@ Se la scheda non compare, chiudi le altre applicazioni che la stanno usando e pr
 
 ### Linux
 
+Dalla 0.3.0 puoi scegliere **ALSA** (predefinito) o **JACK**. Consulta la [guida al routing stereo, alle schede USB e al pacchetto Debian](docs/NOTE-LINUX.md). Il supporto JACK deriva dal [contributo di Somotech](https://github.com/fabsguitarspace/Plettro/pull/1).
+
 Il pacchetto è compilato e testato su Ubuntu 24.04 x86-64. Apri un terminale nella cartella del download ed esegui questi comandi.
 
 ```sh
@@ -54,7 +56,7 @@ tar -xzf Plettro-Linux-x64.tar.gz
 ./plettro
 ```
 
-Plettro usa le sorgenti disponibili tramite ALSA e l’uscita audio predefinita.
+In modalità ALSA, Plettro usa le sorgenti disponibili tramite ALSA e l’uscita audio predefinita.
 
 ### macOS
 
@@ -117,7 +119,7 @@ Usa Rust stabile e Cargo. La [configurazione di GitHub Actions](.github/workflow
 
 - **Windows con WASAPI** — Con i Build Tools MSVC esegui `cargo build --release --locked`.
 - **Windows con WASAPI e ASIO** — Configura anche LLVM e l’SDK Steinberg come nel workflow, poi esegui `cargo build --release --locked --features asio`. Il driver della scheda serve sul PC dove suoni.
-- **Linux** — Installa le librerie di sviluppo ALSA, Wayland, X11, xkbcommon e Vulkan, poi esegui `cargo build --release --locked`.
+- **Linux** — Installa le librerie di sviluppo ALSA, JACK (libjack-jackd2-dev), Wayland, X11, xkbcommon e Vulkan, poi esegui `cargo build --release --locked`.
 
 ## Compilazione su macOS
 
@@ -144,4 +146,4 @@ Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, 
 
 Plettro è distribuito con [GNU GPL versione 3](LICENSE) (GPL-3.0-only), senza garanzia. Le dipendenze mantengono le rispettive licenze.
 
-La [release v0.2.0](https://github.com/fabsguitarspace/Plettro/releases/tag/v0.2.0) include l’archivio dei sorgenti e delle dipendenze. La versione Windows utilizza l’SDK ASIO di Steinberg con licenza GPLv3. ASIO è un marchio di Steinberg Media Technologies GmbH.
+La [release stabile](https://github.com/fabsguitarspace/Plettro/releases/latest) include l’archivio dei sorgenti e delle dipendenze. La versione Windows utilizza l’SDK ASIO di Steinberg con licenza GPLv3. ASIO è un marchio di Steinberg Media Technologies GmbH.

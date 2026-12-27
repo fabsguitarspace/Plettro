@@ -25,6 +25,14 @@ pub enum Message {
     UpToDate,
     CheckFailed,
     DownloadUpdate,
+    #[cfg(target_os = "linux")]
+    JackOffline,
+    #[cfg(target_os = "linux")]
+    Output,
+    #[cfg(target_os = "linux")]
+    RouteError,
+    #[cfg(target_os = "linux")]
+    Unlinked,
     Credits,
     Close,
     Quarter,
@@ -134,6 +142,14 @@ Message::CheckingUpdates=>["Verifica in corso…", "Checking…", "Comprobando�
 Message::UpToDate=>["Plettro è aggiornato", "Plettro is up to date", "Plettro está actualizado", "Plettro est à jour", "Plettro ist aktuell", "已是最新版本", "最新版です"],
 Message::CheckFailed=>["Verifica non riuscita", "Check failed", "Error al comprobar", "Échec de la vérification", "Prüfung fehlgeschlagen", "检查失败", "確認できませんでした"],
 Message::DownloadUpdate=>["Scarica", "Download", "Descargar", "Télécharger", "Herunterladen", "下载", "ダウンロード"],
+#[cfg(target_os="linux")]
+Message::JackOffline=>["JACK non disponibile · premi Aggiorna", "JACK unavailable · press Refresh", "JACK no disponible · pulsa Actualizar", "JACK indisponible · Actualiser", "JACK nicht verfügbar · Aktualisieren", "JACK 不可用，请刷新", "JACK に接続できません。更新してください"],
+#[cfg(target_os="linux")]
+Message::Output=>["Uscite", "Outputs", "Salidas", "Sorties", "Ausgänge", "输出", "出力"],
+#[cfg(target_os="linux")]
+Message::RouteError=>["Collegamento JACK non riuscito", "JACK connection failed", "Error de conexión JACK", "Échec de connexion JACK", "JACK-Verbindung fehlgeschlagen", "JACK 连接失败", "JACK 接続失敗"],
+#[cfg(target_os="linux")]
+Message::Unlinked=>["Nessun collegamento", "No connections", "Sin conexiones", "Aucune connexion", "Keine Verbindung", "未连接", "未接続"],
 Message::Credits=>["Crediti","Credits","Créditos","Crédits","Mitwirkende","制作人员","クレジット"],
 Message::Close=>["Chiudi","Close","Cerrar","Fermer","Schließen","关闭","閉じる"],
 Message::Quarter=>["Quarti","Quarter notes","Negras","Noires","Viertel","四分音符","4分音符"],

@@ -1,7 +1,7 @@
 name: Desktop
 on:
   push:
-    branches: [main, desktop/windows-linux]
+    branches: [main, desktop/windows-linux, feature/linux-jack-0.3.0]
   workflow_dispatch:
     inputs:
       asio:
@@ -29,7 +29,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y desktop-file-utils dpkg-dev jackd2 libjack-jackd2-dev libasound2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
       - name: Configure ASIO SDK
         if: runner.os == 'Windows' && (github.event_name == 'push' || inputs.asio)
         shell: pwsh
@@ -60,11 +60,27 @@ jobs:
           cargo build --release --locked
           cargo test --release --locked
           tar -czf Plettro-Linux-x64.tar.gz -C target/release plettro
+          python3 packaging/build-deb.py
+          dpkg-deb -x dist/*.deb target/package
+      - name: Test JACK routing
+        if: runner.os == 'Linux'
+        env:
+          JACK_DEFAULT_SERVER: plettro_test_ci
+        run: |
+          jackd -r -n "$JACK_DEFAULT_SERVER" -d dummy -r 48000 -p 512 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in {1..30}; do
+            if jack_lsp >/dev/null 2>&1; then break; fi
+            sleep 0.3
+          done
+          jack_lsp
+          cargo test --release --locked jack_routing_matrix -- --ignored
       - name: Smoke test Linux window
         if: runner.os == 'Linux'
         run: |
           xvfb-run -a bash -ec '
-            target/release/plettro &
+            target/package/usr/bin/plettro &
             pid=$!
             trap "kill $pid 2>/dev/null || true" EXIT
             for i in {1..30}; do
@@ -89,6 +105,12 @@ jobs:
           } finally {
             if (!$app.HasExited) { $app.Kill() }
           }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: Plettro-Debian-amd64
+          path: dist/*.deb*
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: Plettro-${{ matrix.name }}

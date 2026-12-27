@@ -14,6 +14,10 @@ pub struct Preferences {
     pub other_input: Option<String>,
     #[cfg(windows)]
     pub other_channel: usize,
+    #[cfg(target_os = "linux")]
+    pub jack: bool,
+    #[cfg(target_os = "linux")]
+    pub links: crate::routing::Links,
     pub input: Option<String>,
     pub channel: usize,
     pub bpm: f64,
@@ -37,6 +41,10 @@ impl Default for Preferences {
             other_input: None,
             #[cfg(windows)]
             other_channel: 1,
+            #[cfg(target_os = "linux")]
+            jack: false,
+            #[cfg(target_os = "linux")]
+            links: Default::default(),
             input: None,
             channel: 1,
             bpm: 90.,
@@ -53,6 +61,14 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    pub fn use_jack(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            return self.jack;
+        }
+        #[cfg(not(target_os = "linux"))]
+        false
+    }
     pub fn use_asio(&self) -> bool {
         #[cfg(all(windows, feature = "asio"))]
         return self.asio;

@@ -69,8 +69,12 @@ impl Guide {
 // Do not open the next ASIO stream until the previous driver has released its buffers.
 #[cfg(not(target_os = "macos"))]
 static AUDIO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(target_os = "linux")]
+pub mod jack_stream;
 pub struct Driver {
-    _stop: std::sync::mpsc::Sender<()>,
+    _stop: Option<std::sync::mpsc::Sender<()>>,
+    #[cfg(target_os = "linux")]
+    _jack: Option<jack_stream::Guard>,
     ready: Arc<AtomicBool>,
     started: std::time::Instant,
 }
@@ -121,7 +125,9 @@ impl Driver {
                 }
             })?;
         Ok(Self {
-            _stop: stop,
+            _stop: Some(stop),
+            #[cfg(target_os = "linux")]
+            _jack: None,
             ready,
             started: std::time::Instant::now(),
         })

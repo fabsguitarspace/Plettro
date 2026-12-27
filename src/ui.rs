@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod jack;
 use super::{App, Relaxed, PATTERNS};
 use crate::i18n::{Language, Message as M};
 use crate::updates::{self, State as Update};
@@ -870,11 +872,18 @@ fn credits_dialog(s: &App) -> El {
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
+    #[cfg(target_os = "linux")]
+    if s.routing {
+        let (w, h) = cx.window_size();
+        return jack::routing_panel(s, w, h);
+    }
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
     let w = (cx.window_size().0 - 48.).clamp(752., 1060.);
     let active = s.session.is_some();
     let ready = !s.waiting && !s.preview_wait && s.scan.is_none();
+    #[cfg(target_os = "linux")]
+    let ready = ready && s.jack_scan.is_none();
     let mut body = col().w(w).gap(10.).pt(25.).pb(14.).child(
         line()
             .child(el().key("logo").size(36., 36.).pixels(&s.logo))
@@ -954,8 +963,37 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         body = body.child(choices);
     }
+
+    #[cfg(target_os = "linux")]
+    {
+        body = body.child(
+            line()
+                .child(button(
+                    "alsa",
+                    "ALSA",
+                    !s.prefs.jack,
+                    !active && ready,
+                    |s| s.select_driver(false),
+                ))
+                .child(button(
+                    "jack",
+                    "JACK",
+                    s.prefs.jack,
+                    !active && ready,
+                    |s| s.select_driver(true),
+                )),
+        );
+    }
+    #[cfg(target_os = "linux")]
+    let input = if s.prefs.jack {
+        jack::input_panel(s, w, !active && ready)
+    } else {
+        input_panel(s, w, !active && ready)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let input = input_panel(s, w, !active && ready);
     body = body
-        .child(input_panel(s, w, !active && ready))
+        .child(input)
         .child(controls(s, !active && ready))
         .child(results(s, w));
     if s.save_error {
@@ -1168,6 +1206,9 @@ fn show_only_supported_drivers() {
         },
     );
     rt.frame(0.);
+    for key in ["alsa", "jack"] {
+        assert_eq!(rt.find(key).is_some(), cfg!(target_os = "linux"));
+    }
     for key in ["WASAPI", "ASIO"] {
         assert_eq!(rt.find(key).is_some(), cfg!(all(windows, feature = "asio")));
     }

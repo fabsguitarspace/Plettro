@@ -1,6 +1,6 @@
 [package]
 name="plettro"
-version="0.2.1"
+version="0.3.0"
 edition="2021"
 license="GPL-3.0-only"
 
@@ -25,4 +25,5 @@ coreaudio-rs = { version = "0.11", default-features = false, features = ["audio_
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["desktop-shell","direct-dx12","wgsl-compiler","headless","png","embedded-fonts","text-full","cpu-boot","json"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+jack = "0.13.5"
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["desktop-shell","direct-vulkan","x11","wgsl-compiler","headless","png","embedded-fonts","text-full","cpu-boot","json"] }

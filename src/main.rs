@@ -4,7 +4,13 @@ use i18n::Message as M;
 mod preferences;
 use preferences::Preferences;
 mod audio;
+#[cfg(target_os = "linux")]
+mod devices;
 mod diagnostics;
+#[cfg(target_os = "linux")]
+mod jack_app;
+#[cfg(target_os = "linux")]
+mod routing;
 mod updates;
 use diagnostics::Trace;
 mod meter;
@@ -38,7 +44,21 @@ const PATTERNS: [(M, usize); 5] = [
     (M::Sextuplet, 6),
 ];
 struct App {
+    #[cfg(target_os = "linux")]
+    routing: bool,
+    #[cfg(target_os = "linux")]
+    route_error: bool,
+    #[cfg(target_os = "linux")]
+    page: usize,
+    #[cfg(target_os = "linux")]
+    outputs: bool,
+    #[cfg(target_os = "linux")]
+    router: Option<routing::Router>,
+    #[cfg(target_os = "linux")]
+    jack_scan: Option<std::sync::mpsc::Receiver<Option<routing::Router>>>,
+
     running: Arc<AtomicBool>,
+    monitor_jack: Arc<AtomicBool>,
     menu: bool,
     languages: bool,
     updates: updates::State,
@@ -72,9 +92,22 @@ impl Default for App {
         let device = prefs.select(&devices);
         let mut app = Self {
             running: Default::default(),
+            monitor_jack: Default::default(),
             menu: false,
             languages: false,
             updates: Default::default(),
+            #[cfg(target_os = "linux")]
+            routing: Default::default(),
+            #[cfg(target_os = "linux")]
+            route_error: Default::default(),
+            #[cfg(target_os = "linux")]
+            page: Default::default(),
+            #[cfg(target_os = "linux")]
+            outputs: Default::default(),
+            #[cfg(target_os = "linux")]
+            router: Default::default(),
+            #[cfg(target_os = "linux")]
+            jack_scan: Default::default(),
             credits: false,
             trace: Arc::new(Trace::new(&prefs, "idle")),
             report: None,
@@ -127,6 +160,11 @@ impl App {
         self.preview_wait = false;
         self.meter = Default::default();
         self.trace = Arc::new(Trace::new(&self.prefs, "preview"));
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.start_jack(true);
+            return;
+        }
         let Some((_, (dev, _))) = self.devices.get(self.device) else {
             self.trace.fail("input.missing", None);
             self.status = M::NoInputs;
@@ -172,6 +210,11 @@ impl App {
         }
         self.reset();
         self.trace = Arc::new(Trace::new(&self.prefs, "exercise"));
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.start_jack(false);
+            return;
+        }
         let Some((_, (dev, _))) = self.devices.get(self.device) else {
             self.trace.fail("input.missing", None);
             self.status = M::NoInputs;
@@ -258,6 +301,10 @@ impl App {
     }
     fn tick(&mut self, time: f64) {
         self.updates.poll();
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.poll_jack();
+        }
         if let Some(rx) = &self.scan {
             match rx.try_recv() {
                 Ok(inputs) => {
@@ -307,6 +354,11 @@ impl App {
 }
 impl App {
     fn refresh(&mut self) {
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.refresh_jack();
+            return;
+        }
         if self.scan.is_some() {
             return;
         }
@@ -329,6 +381,7 @@ impl App {
         }
     }
     fn sync_clock(&self) {
+        self.monitor_jack.store(self.prefs.use_jack(), Relaxed);
         self.running.store(
             self.updates.checking()
                 || self.scan.is_some()
@@ -375,8 +428,14 @@ impl App {
     }
 }
 fn setup(app: &mut App, wake: rune::Waker) {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().any(|a| a == "--routing") {
+        app.prefs.jack = true;
+        app.routing = true;
+    }
     app.updates.start();
     app.refresh();
+    let monitor = app.monitor_jack.clone();
     let weak = Arc::downgrade(&app.running);
     std::thread::spawn(move || {
         while let Some(flag) = weak.upgrade() {
@@ -387,7 +446,7 @@ fn setup(app: &mut App, wake: rune::Waker) {
             } else {
                 80
             }));
-            if active {
+            if active || monitor.load(Relaxed) {
                 wake();
             }
         }
@@ -398,7 +457,7 @@ fn main() {
         min_size: Some((800., 570.)),
         setup: Some(setup),
         poll: Some(|s: &mut App, time, tx| {
-            if !s.running.load(Relaxed) {
+            if !s.running.load(Relaxed) && !s.monitor_jack.load(Relaxed) {
                 return false;
             }
             s.tick(time);
