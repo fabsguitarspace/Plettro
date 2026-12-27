@@ -111,7 +111,9 @@ Puoi passare a quarti, terzine, sedicesimi o sestine. Il clic e la guida hanno v
 | Arancione, valori positivi | La pennata è in ritardo. |
 | Scarto medio | Media degli scarti in millisecondi. Il segno negativo indica una tendenza ad anticipare, quello positivo a ritardare. |
 
-La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi previsti più quelli extra.
+La tolleranza è pari al 20% dell’intervallo tra due attacchi previsti, fino a un massimo di ±25 ms. La **precisione** è la percentuale di attacchi a tempo sul totale degli attacchi valutabili più quelli extra.
+
+Se l’audio si interrompe brevemente (Xrun), l’esercizio continua. Plettro stima l’intervallo compromesso dai tempi dei blocchi audio. Le note la cui finestra di tolleranza si sovrappone a questo intervallo sono indicate in grigio ed escluse dal punteggio. Le pennate nell’intervallo non contano come extra. Se nessuna nota è valutabile, la precisione mostra «—». Se il flusso non riprende entro due secondi, l’esercizio si ferma con un errore audio.
 
 ## Compilazione su Windows e Linux
 

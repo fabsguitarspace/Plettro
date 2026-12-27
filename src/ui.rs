@@ -616,7 +616,9 @@ fn results(s: &App, width: f32) -> El {
     };
     for (i, &hit) in s.engine.notes.iter().enumerate() {
         let f = (i as f32 + 0.5) / s.engine.notes.len() as f32;
-        if hit.is_finite() {
+        if s.engine.excluded(i) {
+            chart = chart.child(el().size(2., 16.).absolute(f * w, 27.).fill(GRAY));
+        } else if hit.is_finite() {
             chart = chart.child(
                 el().size(5., 5.)
                     .radius(2.5)
@@ -636,8 +638,15 @@ fn results(s: &App, width: f32) -> El {
     let [score, good, missing, extra, mean] = s.engine.result();
     let mut stats = line().justify_between();
     for (i, (name, value)) in [
-        (tr(M::Accuracy), format!("{score}%")),
-        (tr(M::OnTime), format!("{good} / {}", s.engine.notes.len())),
+        (
+            tr(M::Accuracy),
+            if score.is_finite() {
+                format!("{score}%")
+            } else {
+                "—".to_owned()
+            },
+        ),
+        (tr(M::OnTime), format!("{good} / {}", s.engine.eligible())),
         (tr(M::Missed), format!("{missing} / {extra}")),
         (
             tr(M::Mean),
@@ -714,10 +723,27 @@ fn results(s: &App, width: f32) -> El {
             line()
                 .pt(5.)
                 .child(label(tr(M::History), 15., WHITE))
-                .child(label(format!("{}  {}", tr(M::Count), s.count), 13., GRAY))
+                .child(label(
+                    format!("{}  {}", tr(M::Count), s.engine.count()),
+                    13.,
+                    GRAY,
+                ))
                 .child(space())
                 .child(label(tr(M::Above), 12., GRAY)),
         )
+        .child(if s.engine.eligible() < s.engine.notes.len() {
+            label(
+                format!(
+                    "Xrun · {} {}",
+                    tr(M::Excluded),
+                    s.engine.notes.len() - s.engine.eligible()
+                ),
+                13.,
+                GRAY,
+            )
+        } else {
+            el()
+        })
         .child(chart)
         .child(stats)
 }

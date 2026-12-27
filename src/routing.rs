@@ -20,10 +20,14 @@ struct Events {
     dirty: AtomicBool,
     lost: AtomicBool,
 }
-struct Notifications(Arc<Events>);
+struct Notifications(Arc<Events>, Arc<AtomicBool>);
 impl jack::NotificationHandler for Notifications {
     unsafe fn shutdown(&mut self, _: jack::ClientStatus, _: &str) {
         self.0.lost.store(true, Relaxed);
+    }
+    fn xrun(&mut self, _: &Client) -> Control {
+        self.1.store(true, Relaxed);
+        Control::Continue
     }
     fn graph_reorder(&mut self, _: &Client) -> Control {
         self.0.dirty.store(true, Relaxed);
@@ -187,7 +191,8 @@ impl Router {
         let events = Arc::new(Events::default());
         let rate = client.sample_rate();
         let buffer = client.buffer_size();
-        let active = client.activate_async(Notifications(events.clone()), process)?;
+        let active =
+            client.activate_async(Notifications(events.clone(), slot.xrun.clone()), process)?;
         let mut router = Self {
             active,
             events,

@@ -3,12 +3,15 @@ use crate::{Preferences, PATTERNS};
 use std::sync::Mutex;
 type Render = Box<dyn FnMut(u32, &[f32], &mut [f32]) + Send>;
 #[derive(Clone, Default)]
-pub struct Slot(Arc<Mutex<Option<Render>>>);
+pub struct Slot {
+    render: Arc<Mutex<Option<Render>>>,
+    pub xrun: Arc<AtomicBool>,
+}
 impl Slot {
     // The JACK thread never waits for the UI. Both outputs are silent at rest.
     pub fn render(&self, frame: u32, input: &[f32], output: &mut [f32]) {
         output.fill(0.);
-        if let Ok(mut slot) = self.0.try_lock() {
+        if let Ok(mut slot) = self.render.try_lock() {
             if let Some(render) = slot.as_mut() {
                 render(frame, input, output);
             }
@@ -20,7 +23,7 @@ pub struct Guard {
 }
 impl Drop for Guard {
     fn drop(&mut self) {
-        self.slot.0.lock().unwrap().take();
+        self.slot.render.lock().unwrap().take();
     }
 }
 impl Session {
@@ -71,15 +74,32 @@ impl Session {
         let mut n = 0;
         let mut origin = None;
         let mut next = 0;
+        let xrun = slot.xrun.clone();
+        xrun.store(false, Relaxed);
+        let mut capture = Timeline::default();
+        let mut playback_timeline = Timeline::default();
         let render = move |frame: u32, input: &[f32], output: &mut [f32]| {
             trace.input.block(input.len(), trace.ms());
             trace.output.block(output.len(), trace.ms());
+            let lost = xrun.swap(false, Relaxed) || (origin.is_some() && frame != next);
             let start = *origin.get_or_insert(frame);
-            if frame != next {
+            if lost {
                 n = 0;
+                detector.reset_gap();
+                trace.input.xrun();
+                trace.output.xrun();
             }
             next = frame.wrapping_add(input.len() as u32);
             let base = frame.wrapping_sub(start) as f64 / rate;
+            if !preview {
+                let grid = base - 4. * beat;
+                let duration = input.len() as f64 / rate;
+                capture.block(grid - offset, duration, true, &trace.input, &trace, &tx);
+                playback_timeline.block(grid, duration, false, &trace.output, &trace, &tx);
+            } else if lost {
+                trace.input.resume(trace.input.generation());
+                trace.output.resume(trace.output.generation());
+            }
             clock.anchor(base, playback as f64 / rate);
             let mut max = 0f32;
             for (i, (&sample, out)) in input.iter().zip(output).enumerate() {
@@ -91,7 +111,10 @@ impl Session {
                     if let Some(onset) = detector.detect(&buf, now - 127. / rate) {
                         if preview {
                             counter.fetch_add(1, Relaxed);
-                        } else if tx.try_send(onset - 4. * beat - offset).is_err() {
+                        } else if tx
+                            .try_send(Event::Attack(onset - 4. * beat - offset))
+                            .is_err()
+                        {
                             trace.fail("attacks.queue", None);
                         }
                     }
@@ -136,7 +159,7 @@ impl Session {
             }
             level.fetch_max(max.to_bits(), Relaxed);
         };
-        *slot.0.lock().unwrap() = Some(Box::new(render));
+        *slot.render.lock().unwrap() = Some(Box::new(render));
         (
             Self {
                 driver: Driver {
@@ -177,6 +200,21 @@ fn jack_preview_and_stop_are_silent() {
         assert_eq!(out.iter().all(|v| *v == 0.), preview);
         assert_eq!(f32::from_bits(session.peak.load(Relaxed)), 0.5);
         slot.render(155, &[0.; 256], &mut out);
+        if !preview {
+            assert!(session
+                .hits
+                .try_iter()
+                .all(|e| !matches!(e, Event::Gap { .. })));
+            slot.render(923, &[0.; 256], &mut out);
+            assert_eq!(
+                session
+                    .hits
+                    .try_iter()
+                    .filter(|e| matches!(e, Event::Gap { .. }))
+                    .count(),
+                2
+            );
+        }
         drop(session);
         slot.render(411, &[1.; 256], &mut out);
         assert_eq!(out, [0.; 256]);

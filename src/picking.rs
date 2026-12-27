@@ -35,6 +35,22 @@ impl Picking {
             last: -1.,
         }
     }
+    pub fn reset_gap(&mut self) {
+        self.history.fill(0.);
+        self.pending = None;
+        self.last = -1.;
+        match &mut self.source {
+            Candidate::Clean(e) => e.reset_detector(),
+            Candidate::Gain(s) => {
+                s.samples.fill(0.);
+                s.floor = 0.;
+                s.cursor = 0;
+                for past in &mut s.past {
+                    past.fill(0.);
+                }
+            }
+        }
+    }
     // Compare the new waveform with the preceding string cycle. A pick
     // disrupts periodicity even if a compressor holds overall level steady.
     fn cycle(&self, end: f64) -> Cycle {

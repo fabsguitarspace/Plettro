@@ -9,6 +9,9 @@ use std::time::Instant;
 #[derive(Default)]
 pub struct Flow {
     format: OnceLock<String>,
+    since: AtomicU32,
+    xruns: AtomicU32,
+    recovered: AtomicU32,
     blocks: AtomicU32,
     frames: AtomicU32,
     last_ms: AtomicU32,
@@ -26,6 +29,20 @@ impl Flow {
             c.channels()
         ));
     }
+    pub fn generation(&self) -> u32 {
+        self.xruns.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub fn pending(&self) -> bool {
+        self.generation() != self.recovered.load(std::sync::atomic::Ordering::Acquire)
+    }
+    pub fn resume(&self, generation: u32) {
+        self.recovered
+            .store(generation, std::sync::atomic::Ordering::Release)
+    }
+    pub fn xrun(&self) {
+        self.xruns
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
     pub fn block(&self, frames: usize, ms: u32) {
         self.frames.store(frames as u32, Relaxed);
         self.blocks.fetch_add(1, Relaxed);
@@ -33,20 +50,23 @@ impl Flow {
     }
     fn line(&self, label: &str) -> String {
         format!(
-            "{}: {} | blocks={} last={} frames @ {} ms",
+            "{}: {} | blocks={} last={} frames @ {} ms | xruns={}",
             label,
             self.format.get().map(String::as_str).unwrap_or("-"),
             self.blocks.load(Relaxed),
             self.frames.load(Relaxed),
-            self.last_ms.load(Relaxed)
+            self.last_ms.load(Relaxed),
+            self.generation()
         )
     }
 }
 pub struct Trace {
+    stop: OnceLock<String>,
     start: Instant,
     settings: String,
     pub input: Flow,
     pub output: Flow,
+    pub excluded: AtomicU32,
     pub clicks: AtomicU32,
     error: OnceLock<(&'static str, Option<cpal::ErrorKind>, u32)>,
 }
@@ -71,10 +91,12 @@ impl Trace {
             if p.guide { p.guide_percent } else { 0 }
         );
         Self {
+            stop: OnceLock::new(),
             start: Instant::now(),
             settings,
             input: Flow::default(),
             output: Flow::default(),
+            excluded: AtomicU32::new(0),
             clicks: AtomicU32::new(0),
             error: OnceLock::new(),
         }
@@ -92,8 +114,50 @@ impl Trace {
     ) -> Result<T, cpal::Error> {
         r.inspect_err(|e| self.fail(stage, Some(e.kind())))
     }
+    pub fn stream_error(&self, flow: &Flow, stage: &'static str, kind: cpal::ErrorKind) {
+        if matches!(kind, cpal::ErrorKind::Xrun) {
+            if !flow.pending() {
+                flow.since.store(self.ms(), Relaxed);
+            }
+            flow.xrun()
+        } else {
+            self.fail(stage, Some(kind))
+        }
+    }
+    pub fn recovering(&self) -> bool {
+        self.recovering_at(self.ms())
+    }
+    pub(crate) fn recovering_at(&self, now: u32) -> bool {
+        for (flow, stage) in [
+            (&self.input, "input.xrun_timeout"),
+            (&self.output, "output.xrun_timeout"),
+        ] {
+            if flow.pending()
+                && now.saturating_sub(flow.last_ms.load(Relaxed).max(flow.since.load(Relaxed)))
+                    >= 2000
+            {
+                self.fail(stage, Some(cpal::ErrorKind::Xrun));
+            }
+        }
+        self.input.pending() || self.output.pending()
+    }
     pub fn failed(&self) -> bool {
         self.error.get().is_some()
+    }
+    pub fn stopped(&self) {
+        let now = self.ms();
+        let age = |f: &Flow| {
+            if f.blocks.load(Relaxed) == 0 {
+                "-".to_owned()
+            } else {
+                format!("{} ms", now.saturating_sub(f.last_ms.load(Relaxed)))
+            }
+        };
+        let _ = self.stop.set(format!(
+            "\nStop command @ {now} ms | last block age IN {} OUT {}",
+            age(&self.input),
+            age(&self.output)
+        ));
     }
     pub fn report(&self) -> String {
         let clicks = self.clicks.load(Relaxed);
@@ -108,10 +172,10 @@ impl Trace {
             })
             .unwrap_or_else(|| "none".into());
         format!(
-            "Plettro {} | {} {}\n{}\n{}\n{}\nCount-in rendered: {}/4 | beats: {}/64\nFirst error: {}",
+            "Plettro {} | {} {}\n{}\n{}\n{}\nCount-in rendered: {}/4 | beats: {}/64\nExcluded notes: {}\nFirst error: {}{}",
             env!("CARGO_PKG_VERSION"),std::env::consts::OS,std::env::consts::ARCH,
             self.settings,self.input.line("IN"),self.output.line("OUT"),
-            clicks.min(4),clicks.saturating_sub(4),err
+            clicks.min(4),clicks.saturating_sub(4),self.excluded.load(Relaxed),err,self.stop.get().map(String::as_str).unwrap_or_default()
         )
     }
 }
