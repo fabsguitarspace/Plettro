@@ -25,6 +25,20 @@ Dalla versione 0.2.1, all’avvio Plettro consulta l’API pubblica di GitHub in
 
 Puoi ripetere il controllo da **Crediti → Verifica aggiornamenti**. La richiesta non include audio, impostazioni o rapporti diagnostici. Plettro funziona anche offline e non installa aggiornamenti automaticamente.
 
+## Calibrare la latenza
+
+Da Plettro 0.2.3 puoi misurare lo scarto residuo tra il clic in uscita e il segnale che torna in ingresso. La correzione cambia la posizione temporale delle pennate nel grafico e nel punteggio. Il ritardo che senti in cuffia resta invariato.
+
+1. Scegli driver, ingresso, canale e uscita che userai per esercitarti. Premi **Calibra** vicino all’offset.
+2. **Loopback** è il metodo consigliato. Abbassa il volume, disattiva il monitoraggio diretto e quello software e collega un’uscita di linea a un ingresso di linea compatibile. Evita uscite amplificate e ingressi microfonici. Se usi un’interfaccia multicanale, scegli una delle prime due uscite.
+3. In alternativa scegli **Acustica** con altoparlanti e microfono. Il risultato include distanza e riflessioni. È valido per quel percorso audio. Un profilo misurato con il microfono del computer non si trasferisce all’ingresso USB della chitarra.
+4. Premi **Misura** e non suonare per circa 22 secondi. Plettro emette 20 brevi segnali e ne usa altri 6 per verificare la correzione. Puoi interrompere la misura con **Stop**. I campioni sono elaborati in memoria e non vengono salvati né inviati.
+5. Se la verifica riesce, scegli **Applica e salva**. Scollega il cavo di prova a volume basso prima di ripristinare il monitoraggio. Se il ritorno manca, controlla il canale. Se il segnale satura, abbassa il livello.
+
+**Profili automatici** richiama la correzione durante il conteggio iniziale in base a driver, dispositivi effettivi, canale, frequenze e dimensioni dei blocchi osservate all’avvio. Prima di iniziare vedi l’ultimo valore salvato. Se la configurazione non corrisponde a un profilo, Plettro usa 0 ms e lo segnala. Con **Manuale** puoi regolare o azzerare l’offset senza cancellare i profili. Le due correzioni non si sommano.
+
+La misura usa la mediana di almeno 15 ritorni validi e scarta gli scarti superiori a 5 ms dalla mediana iniziale. Il jitter indica lo scarto quadratico medio rispetto alla mediana. Il salvataggio richiede jitter entro 1,5 ms, almeno 5 ritorni di verifica, errore residuo mediano entro ±1 ms e ogni verifica valida entro ±3 ms.
+
 ## Esercitarsi con Plettro
 
 **[Apri la guida con cinque esercizi progressivi](docs/esercizi.md)** per allenare il levare, i cambi di corda e la pennata alternata. Trovi i BPM di partenza, le diteggiature e cosa osservare dopo ogni prova.

@@ -204,7 +204,6 @@ pub struct Session {
     pub elapsed: Arc<PlaybackClock>,
     pub peak: Arc<AtomicU32>,
     pub beat: f64,
-    pub offset: f64,
 }
 fn diff(t: StreamInstant, start: StreamInstant) -> f64 {
     (t.as_nanos() as i128 - start.as_nanos() as i128) as f64 / 1e9
@@ -377,7 +376,8 @@ impl Session {
         bpm: f64,
         gain: bool,
         sensitivity: usize,
-        offset: f64,
+        prefs: crate::Preferences,
+        probe: Option<Arc<crate::calibration::Probe>>,
         click_percent: u32,
         division: usize,
         guide_percent: u32,
@@ -419,6 +419,25 @@ impl Session {
                 trace.fail("channel.invalid", None);
                 return Err("Canale non disponibile".into());
             }
+            let id = |d: &cpal::Device| {
+                d.id()
+                    .map(|s| s.to_string())
+                    .or_else(|_| d.description().map(|s| s.name().to_owned()))
+                    .unwrap_or_default()
+            };
+            let mut route = crate::calibration::Route {
+                devices: [id(&input), id(&output)],
+                asio: prefs.use_asio(),
+                channel: channel + 1,
+                rates: [ic.sample_rate(), oc.sample_rate()],
+                buffers: [0; 2],
+            };
+
+            let recording = probe
+                .as_ref()
+                .map(|p| p.capture(ic.sample_rate()))
+                .transpose()?;
+            let _ = trace.timing.route.set(route.clone());
             let mut detector = Picking::new(ic.sample_rate(), gain, sensitivity);
             let mut buf = [0.; 128];
             let mut n = 0;
@@ -447,6 +466,33 @@ impl Session {
                             let time = diff(info.timestamp().capture, start);
                             #[cfg(target_os = "linux")]
                             let time = time + input_skew.get().copied().unwrap_or_default();
+                            if time < 0.35 {
+                                stats.timing.buffers[0]
+                                    .fetch_max((data.len() / inch) as u32, Relaxed);
+                            }
+                            if let Some(rec) = &recording {
+                                rec.push(
+                                    time,
+                                    ir,
+                                    data.chunks_exact(inch)
+                                        .map(|f| f[channel].to_sample::<f32>()),
+                                );
+                                return;
+                            }
+                            let offset = if time >= 0.35 {
+                                *stats.timing.applied.get_or_init(|| {
+                                    route.buffers = std::array::from_fn(|i| {
+                                        stats.timing.buffers[i].load(Relaxed)
+                                    });
+                                    stats.timing.matched.store(
+                                        prefs.automatic && prefs.profile(&route).is_some(),
+                                        Relaxed,
+                                    );
+                                    prefs.correction(&route)
+                                }) / 1000.
+                            } else {
+                                prefs.offset / 1000.
+                            };
                             if capture.block(
                                 time - 4. * beat - offset,
                                 (data.len() / inch) as f64 / ir,
@@ -507,6 +553,27 @@ impl Session {
                             let t = timestamp.playback;
                             let start = *origin.get_or_init(|| t);
                             let base = diff(t, start);
+                            if base < 0.35 {
+                                stats.timing.buffers[1]
+                                    .fetch_max((data.len() / outch) as u32, Relaxed);
+                            }
+                            if let Some(probe) = &probe {
+                                if probe.result.get().is_some()
+                                    || stats.failed()
+                                    || stats.input.pending()
+                                    || stats.output.pending()
+                                {
+                                    data.fill(0f32.to_sample::<T>());
+                                    return;
+                                }
+                                for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
+                                    let v = crate::calibration::signal(base + i as f64 / or);
+                                    let (main, other) = frame.split_at_mut(outch.min(2));
+                                    main.fill(v.to_sample::<T>());
+                                    other.fill(0f32.to_sample::<T>());
+                                }
+                                return;
+                            }
                             playback.block(
                                 base - 4. * beat,
                                 (data.len() / outch) as f64 / or,
@@ -579,7 +646,6 @@ impl Session {
             elapsed: position,
             peak: peak_out,
             beat,
-            offset,
         })
     }
 }
@@ -786,7 +852,6 @@ mod recovery_tests {
             guide_volume: Default::default(),
             click_volume: Default::default(),
             beat: 1.2,
-            offset: 0.,
         });
         let mut timeline = Timeline::default();
         let flow = &trace.input;

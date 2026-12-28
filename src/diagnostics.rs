@@ -57,6 +57,7 @@ impl Flow {
     }
 }
 pub struct Trace {
+    pub timing: crate::calibration::Timing,
     stop: OnceLock<String>,
     start: Instant,
     settings: String,
@@ -82,11 +83,12 @@ impl Trace {
             "ALSA"
         };
         let settings = format!(
-            "{mode} | {backend} | channel={} | {} BPM | notes/beat={}\noffset={} ms | gain={} sensitivity={} | click={}% guide={}%",
+            "{mode} | {backend} | channel={} | {} BPM | notes/beat={}\nmanual_offset={} ms | gain={} sensitivity={} | click={}% guide={}%",
             p.channel,p.bpm,PATTERNS[p.pattern].1,p.offset,p.gain,p.sense,p.click_percent,
             if p.guide { p.guide_percent } else { 0 }
         );
         Self {
+            timing: Default::default(),
             stop: OnceLock::new(),
             start: Instant::now(),
             settings,
@@ -183,10 +185,10 @@ impl Trace {
             })
             .unwrap_or_else(|| "none".into());
         format!(
-            "Plettro {} | {} {}\n{}\n{}\n{}\nCount-in rendered: {}/4 | beats: {}/64\nInput peak: {:.4} | alternate channel: {}\nExcluded notes: {}\nFirst error: {}{}",
+            "Plettro {} | {} {}\n{}\n{}\n{}\nCount-in rendered: {}/4 | beats: {}/64\nApplied offset: {} ms\nInput peak: {:.4} | alternate channel: {}\nExcluded notes: {}\nFirst error: {}{}",
             env!("CARGO_PKG_VERSION"),std::env::consts::OS,std::env::consts::ARCH,
             self.settings,self.input.line("IN"),self.output.line("OUT"),
-            clicks.min(4),clicks.saturating_sub(4),f32::from_bits(self.selected_peak.load(Relaxed)),self.alternate(),self.excluded.load(Relaxed),err,self.stop.get().map(String::as_str).unwrap_or_default()
+            clicks.min(4),clicks.saturating_sub(4),self.timing.applied.get().map(|m|format!("{m:.2}")).unwrap_or_else(||"-".into()),f32::from_bits(self.selected_peak.load(Relaxed)),self.alternate(),self.excluded.load(Relaxed),err,self.stop.get().map(String::as_str).unwrap_or_default()
         )
     }
 }

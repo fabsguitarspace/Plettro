@@ -4,6 +4,7 @@ use i18n::Message as M;
 mod preferences;
 use preferences::Preferences;
 mod audio;
+mod calibration;
 mod diagnostics;
 mod updates;
 use diagnostics::Trace;
@@ -38,6 +39,7 @@ const PATTERNS: [(M, usize); 5] = [
     (M::Sextuplet, 6),
 ];
 struct App {
+    cal: calibration::Dialog,
     running: Arc<AtomicBool>,
     menu: bool,
     languages: bool,
@@ -72,6 +74,7 @@ impl Default for App {
         let mut prefs = Preferences::load();
         let device = prefs.select(&devices);
         let mut app = Self {
+            cal: Default::default(),
             running: Default::default(),
             menu: false,
             languages: false,
@@ -194,23 +197,7 @@ impl App {
             }
             permission::Access::Ready => {}
         }
-        match Session::start(
-            self.trace.clone(),
-            dev,
-            self.prefs.output.clone(),
-            self.prefs.channel - 1,
-            self.prefs.bpm,
-            self.prefs.gain,
-            self.prefs.sense,
-            self.prefs.offset / 1000.,
-            self.prefs.click_percent,
-            PATTERNS[self.prefs.pattern].1,
-            if self.prefs.guide {
-                self.prefs.guide_percent
-            } else {
-                0
-            },
-        ) {
+        match self.open_audio(dev, None) {
             Ok(s) => {
                 self.session = Some(s);
                 self.status = M::Opening
@@ -221,6 +208,38 @@ impl App {
                 self.status = M::AudioError
             }
         }
+    }
+    fn open_audio(
+        &self,
+        dev: &cpal::Device,
+        probe: Option<Arc<calibration::Probe>>,
+    ) -> Result<Session, Box<dyn std::error::Error>> {
+        Session::start(
+            self.trace.clone(),
+            dev,
+            self.prefs.output.clone(),
+            self.prefs.channel - 1,
+            self.prefs.bpm,
+            self.prefs.gain,
+            self.prefs.sense,
+            self.prefs.clone(),
+            probe,
+            self.prefs.click_percent,
+            PATTERNS[self.prefs.pattern].1,
+            if self.prefs.guide {
+                self.prefs.guide_percent
+            } else {
+                0
+            },
+        )
+    }
+    fn effective_ms(&self) -> f64 {
+        self.trace
+            .timing
+            .applied
+            .get()
+            .copied()
+            .unwrap_or(self.prefs.offset)
     }
     fn poll(&mut self) {
         let Some(s) = &self.session else { return };
@@ -263,7 +282,7 @@ impl App {
                 self.last = d
             }
         }
-        if !recovering && seconds >= 68. * s.beat + s.offset.max(0.) + 0.12 {
+        if !recovering && seconds >= 68. * s.beat + (self.effective_ms() / 1000.).max(0.) + 0.12 {
             self.session = None;
             self.done = true;
             self.status = M::Results;
@@ -274,6 +293,7 @@ impl App {
     }
     fn tick(&mut self, time: f64) {
         self.updates.poll();
+        self.poll_calibration();
         if let Some(rx) = &self.scan {
             match rx.try_recv() {
                 Ok((inputs, outputs)) => {
@@ -351,7 +371,8 @@ impl App {
     }
     fn sync_clock(&self) {
         self.running.store(
-            self.updates.checking()
+            self.cal.busy()
+                || self.updates.checking()
                 || self.scan.is_some()
                 || self.session.is_some()
                 || self.preview.is_some()

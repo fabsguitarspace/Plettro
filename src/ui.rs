@@ -343,6 +343,62 @@ fn controls(s: &App, enabled: bool) -> El {
             move |s| s.prefs.pattern = i,
         ));
     }
+    let mut calibration = line()
+        .child(button("calibrate", tr(M::Calibrate), false, enabled, |s| {
+            s.preview = None;
+            s.menu = false;
+            s.output_menu = false;
+            s.languages = false;
+            s.status = if s.done { M::Results } else { M::Ready };
+            s.cal = crate::calibration::Dialog {
+                open: true,
+                ..Default::default()
+            };
+        }))
+        .child(button(
+            "manual-offset",
+            tr(M::Manual),
+            !p.automatic,
+            enabled,
+            |s| s.prefs.automatic = false,
+        ))
+        .child(button(
+            "profiles",
+            tr(M::Profiles),
+            p.automatic,
+            enabled && !p.profiles.is_empty(),
+            |s| s.prefs.automatic = true,
+        ));
+    if p.automatic {
+        if let Some(ms) = s
+            .trace
+            .timing
+            .applied
+            .get()
+            .filter(|_| s.session.is_some() || s.done)
+        {
+            calibration = calibration.child(if s.trace.timing.matched.load(Relaxed) {
+                label(lang.decimal(format!("{ms:+.2} ms")), 14., LIME)
+            } else {
+                label(tr(M::NoProfile), 14., LATE)
+            });
+        } else if let Some(last) = p.profiles.last() {
+            calibration = calibration.child(label(
+                lang.decimal(format!("{} · {:+.2} ms", tr(M::LastSaved), last.ms)),
+                14.,
+                GRAY,
+            ));
+        }
+    }
+    if !p.automatic {
+        calibration = calibration.child(button(
+            "reset-offset",
+            tr(M::ResetOffset),
+            false,
+            enabled && p.offset != 0.,
+            |s| s.prefs.offset = 0.,
+        ));
+    }
     col()
         .gap(9.)
         .w_full()
@@ -374,18 +430,23 @@ fn controls(s: &App, enabled: bool) -> El {
                 .child(label(tr(M::Offset), 13., GRAY))
                 .child(stepper(
                     "offset",
-                    format!("{} ms", p.offset),
-                    enabled,
+                    if p.automatic {
+                        "Auto".into()
+                    } else {
+                        format!("{} ms", p.offset)
+                    },
+                    enabled && !p.automatic,
                     |s, d| s.prefs.offset = (s.prefs.offset + d as f64).clamp(-200., 500.),
                 ))
                 .child(slider(
                     tr(M::Offset),
                     105.,
                     (p.offset as f32 + 200.) / 700.,
-                    enabled,
+                    enabled && !p.automatic,
                     |s, v| s.prefs.offset = (700. * v - 200.).round() as f64,
                 )),
         )
+        .child(calibration)
         .child(
             line()
                 .child(label(tr(M::ClickVolume), 13., GRAY))
@@ -663,7 +724,7 @@ fn results(s: &App, width: f32) -> El {
     let progress = if s.done {
         1.
     } else {
-        ((s.beat - s.prefs.offset * s.prefs.bpm / 60000.) / 64.).clamp(0., 1.) as f32
+        ((s.beat - s.effective_ms() * s.prefs.bpm / 60000.) / 64.).clamp(0., 1.) as f32
     };
     for (i, &hit) in s.engine.notes.iter().enumerate() {
         let f = (i as f32 + 0.5) / s.engine.notes.len() as f32;
@@ -878,6 +939,217 @@ fn report_dialog(s: &App, report: &str) -> El {
         .child(dialog)
 }
 
+fn calibration_dialog(s: &App) -> El {
+    use crate::calibration::{Failure, N, TOTAL};
+    let lang = s.prefs.language;
+    let tr = |k| lang.text(k);
+    let cal = &s.cal;
+    let busy = cal.busy();
+    let close = |s: &mut App| s.cal = Default::default();
+    let title = tr(M::Calibrate);
+    let mut panel = col()
+        .key("cal-dialog")
+        .role("dialog")
+        .label(title)
+        .modal(true, close)
+        .w(640.)
+        .padding(22.)
+        .radius(16.)
+        .gap(12.)
+        .fill(PANEL)
+        .child(label(format!("{} · {}", title, tr(M::Offset)), 22., LIME));
+    let input = s
+        .devices
+        .get(s.device)
+        .map(|d| d.0.as_str())
+        .unwrap_or(tr(M::Absent));
+    let output = if s.prefs.use_asio() {
+        input
+    } else {
+        match &s.prefs.output {
+            None => tr(M::SystemDefault),
+            Some(id) => s
+                .outputs
+                .iter()
+                .find(|(k, _)| id == k)
+                .map(|(_, n)| n.as_str())
+                .unwrap_or(tr(M::Absent)),
+        }
+    };
+    let driver = if s.prefs.use_asio() {
+        "ASIO"
+    } else if cfg!(windows) {
+        "WASAPI"
+    } else if cfg!(target_os = "macos") {
+        "Core Audio"
+    } else {
+        "ALSA"
+    };
+    panel = panel.child(
+        label(
+            format!(
+                "{} · {} {} · {} → {}",
+                driver,
+                tr(M::Channel),
+                s.prefs.channel,
+                input,
+                output
+            ),
+            14.,
+            WHITE,
+        )
+        .w_full()
+        .truncate_fade(),
+    );
+    let mut methods = line();
+    for (key, name, acoustic) in [
+        ("loopback", "Loopback", false),
+        ("acoustic", tr(M::Acoustic), true),
+    ] {
+        methods = methods.child(button(
+            key,
+            name,
+            cal.acoustic == acoustic,
+            !busy,
+            move |s| {
+                s.cal = crate::calibration::Dialog {
+                    open: true,
+                    acoustic,
+                    ..Default::default()
+                };
+            },
+        ));
+    }
+    panel = panel
+        .child(methods)
+        .child(
+            label(
+                tr(if cal.acoustic {
+                    M::AcousticHelp
+                } else {
+                    M::CableHelp
+                }),
+                15.,
+                WHITE,
+            )
+            .w_full()
+            .wrap(),
+        )
+        .child(label(tr(M::CalInfo), 14., GRAY));
+    if let Some(route) = cal
+        .route
+        .clone()
+        .or_else(|| if busy { s.trace.timing.ready() } else { None })
+    {
+        panel = panel.child(label(
+            lang.decimal(format!(
+                "IN  {} Hz · {} fr      OUT  {} Hz · {} fr    ·    {} {:+.2} ms",
+                route.rates[0],
+                route.buffers[0],
+                route.rates[1],
+                route.buffers[1],
+                tr(M::Offset),
+                s.prefs.correction(&route)
+            )),
+            14.,
+            GRAY,
+        ));
+    }
+    if let Some(f) = cal.failure {
+        panel = panel.child(
+            label(
+                tr(match f {
+                    Failure::Audio => M::AudioError,
+                    Failure::Clipped => M::Clipped,
+                    Failure::Weak => M::Weak,
+                    Failure::Unstable => M::Unstable,
+                }),
+                15.,
+                LATE,
+            )
+            .w_full()
+            .wrap(),
+        );
+    } else if busy {
+        let i = cal.probe.progress.load(Relaxed) as usize;
+        let (key, k, total) = if i < N {
+            (M::Measure, i, N)
+        } else {
+            (M::Verify, i - N, TOTAL - N)
+        };
+        panel = panel
+            .child(label(format!("{}   {k}/{total}", tr(key)), 17., LIME))
+            .child(
+                el().w(590.)
+                    .h(5.)
+                    .fill(CTRL)
+                    .child(el().w(590. * i as f32 / TOTAL as f32).h(5.).fill(LIME)),
+            );
+    } else if let Some(r) = cal.reading() {
+        panel = panel
+            .child(label(
+                lang.decimal(format!(
+                    "{}  {}/20    ·    {}  {:+.2} ms    ·    Jitter  {:.2} ms",
+                    tr(M::Valid),
+                    r.valid,
+                    tr(M::Offset),
+                    r.ms,
+                    r.jitter
+                )),
+                15.,
+                WHITE,
+            ))
+            .child(
+                label(
+                    lang.decimal(format!(
+                        "{}  {:+.2} ms    ·    {}",
+                        tr(M::Verify),
+                        r.residual,
+                        tr(if r.verified { M::Verified } else { M::Unstable })
+                    )),
+                    15.,
+                    if r.verified { LIME } else { LATE },
+                )
+                .w_full()
+                .wrap(),
+            );
+    }
+    let mut actions = line()
+        .child(button(
+            "cal-close",
+            tr(if busy { M::Stop } else { M::Close }),
+            false,
+            true,
+            close,
+        ))
+        .child(space());
+    if !busy {
+        actions = actions.child(button(
+            "cal-start",
+            tr(M::Measure),
+            false,
+            s.devices.get(s.device).is_some(),
+            App::begin_calibration,
+        ));
+        if cal.failure.is_none() && cal.reading().is_some_and(|r| r.verified) {
+            actions = actions.child(button(
+                "cal-save",
+                tr(M::ApplyCal),
+                true,
+                true,
+                App::apply_calibration,
+            ));
+        }
+    }
+    el().key("cal-overlay")
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(Color::BLACK.alpha(0.7))
+        .child(panel.child(actions))
+}
+
 fn credits_dialog(s: &App) -> El {
     let lang = s.prefs.language;
     let title = lang.text(M::Credits);
@@ -1050,7 +1322,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .scroll(ScrollSpec::default())
         .child(body);
     let root = el().w_full().h_full().child(page);
-    if let Some(report) = s.report.as_deref() {
+    if s.cal.open {
+        root.child(calibration_dialog(s))
+    } else if let Some(report) = s.report.as_deref() {
         root.child(report_dialog(s, report))
     } else if s.credits {
         root.child(credits_dialog(s))
@@ -1313,4 +1587,71 @@ fn output_selection_and_restore_default() {
         }
     }
     assert!(rt.state.prefs.output.is_none());
+}
+
+#[test]
+fn guided_calibration_requires_verified_measurement() {
+    use crate::calibration::{Reading, Route};
+    let mut state = App::default();
+    state.prefs = super::Preferences::default();
+    let mut rt = rune::Runtime::new(
+        state,
+        view,
+        (800., 570.),
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    let press = |rt: &mut rune::Runtime<App>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key}"));
+        assert!(x > 0. && y > 0. && x < 800. && y < 570., "{key} {x} {y}");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.02);
+    };
+    press(&mut rt, "calibrate");
+    assert!(rt.find("cal-save").is_none());
+    press(&mut rt, "acoustic");
+    assert!(rt.state.cal.acoustic);
+    press(&mut rt, "cal-close");
+    assert!(!rt.state.cal.open);
+    let mut state = App::default();
+    state.prefs = super::Preferences::default();
+    state.cal.open = true;
+    state.cal.route = Some(Route {
+        devices: ["a".into(), "b".into()],
+        asio: false,
+        channel: 1,
+        rates: [48000; 2],
+        buffers: [256; 2],
+    });
+    state
+        .cal
+        .probe
+        .result
+        .set(Ok(Reading {
+            ms: 12.3,
+            jitter: 0.1,
+            valid: 20,
+            residual: 0.1,
+            verified: true,
+        }))
+        .unwrap();
+    let mut rt = rune::Runtime::new(
+        state,
+        view,
+        (800., 570.),
+        rune::Env {
+            system_dark: true,
+            scale: 1.,
+        },
+    );
+    rt.frame(0.);
+    press(&mut rt, "cal-save");
+    assert_eq!(rt.state.prefs.profiles[0].ms, 12.3);
+    assert!(rt.state.prefs.automatic && !rt.state.cal.open);
+    press(&mut rt, "manual-offset");
+    assert!(!rt.state.prefs.automatic);
 }

@@ -26,6 +26,8 @@ pub struct Preferences {
     pub pattern: usize,
     pub sense: usize,
     pub gain: bool,
+    pub profiles: Vec<crate::calibration::Profile>,
+    pub automatic: bool,
     pub offset: f64,
 }
 impl Default for Preferences {
@@ -50,6 +52,8 @@ impl Default for Preferences {
             pattern: 1,
             sense: 1,
             gain: true,
+            profiles: vec![],
+            automatic: false,
             offset: 0.,
         }
     }
@@ -156,6 +160,18 @@ mod tests {
             pattern: 4,
             sense: 2,
             gain: false,
+            profiles: vec![crate::calibration::Profile {
+                route: crate::calibration::Route {
+                    devices: ["in".into(), "out".into()],
+                    asio: false,
+                    channel: 2,
+                    rates: [48000; 2],
+                    buffers: [512; 2],
+                },
+                ms: 12.34,
+                acoustic: false,
+            }],
+            automatic: true,
             offset: -13.5,
             ..Default::default()
         };
