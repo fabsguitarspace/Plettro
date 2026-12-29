@@ -71,8 +71,12 @@ impl Guide {
 // Do not open the next ASIO stream until the previous driver has released its buffers.
 #[cfg(not(target_os = "macos"))]
 static AUDIO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+#[cfg(target_os = "linux")]
+pub mod jack_stream;
 pub struct Driver {
-    _stop: std::sync::mpsc::Sender<()>,
+    _stop: Option<std::sync::mpsc::Sender<()>>,
+    #[cfg(target_os = "linux")]
+    _jack: Option<jack_stream::Guard>,
     ready: Arc<AtomicBool>,
     started: std::time::Instant,
 }
@@ -123,7 +127,9 @@ impl Driver {
                 }
             })?;
         Ok(Self {
-            _stop: stop,
+            _stop: Some(stop),
+            #[cfg(target_os = "linux")]
+            _jack: None,
             ready,
             started: std::time::Instant::now(),
         })
@@ -206,6 +212,9 @@ pub struct Session {
     pub elapsed: Arc<PlaybackClock>,
     pub peak: Arc<AtomicU32>,
     pub beat: f64,
+    /// Seconds between an attack and the callback that reports it, when the
+    /// driver declares it (JACK).
+    pub latency: f64,
 }
 fn diff(t: StreamInstant, start: StreamInstant) -> f64 {
     (t.as_nanos() as i128 - start.as_nanos() as i128) as f64 / 1e9
@@ -655,6 +664,7 @@ impl Session {
             elapsed: position,
             peak: peak_out,
             beat,
+            latency: 0.,
         })
     }
 }
@@ -871,7 +881,9 @@ mod recovery_tests {
         clock.anchor(38.867, 0.);
         app.session = Some(Session {
             driver: Driver {
-                _stop: std::sync::mpsc::channel().0,
+                _stop: Some(std::sync::mpsc::channel().0),
+                #[cfg(target_os = "linux")]
+                _jack: None,
                 ready: Arc::new(AtomicBool::new(true)),
                 started: std::time::Instant::now(),
             },
@@ -880,6 +892,7 @@ mod recovery_tests {
             peak: Default::default(),
             guide_volume: Default::default(),
             click_volume: Default::default(),
+            latency: 0.,
             beat: 1.2,
         });
 
@@ -911,7 +924,9 @@ mod recovery_tests {
         clock.anchor(38.867, 0.);
         app.session = Some(Session {
             driver: Driver {
-                _stop: std::sync::mpsc::channel().0,
+                _stop: Some(std::sync::mpsc::channel().0),
+                #[cfg(target_os = "linux")]
+                _jack: None,
                 ready: Arc::new(AtomicBool::new(true)),
                 started: std::time::Instant::now(),
             },
@@ -920,6 +935,7 @@ mod recovery_tests {
             peak: Default::default(),
             guide_volume: Default::default(),
             click_volume: Default::default(),
+            latency: 0.,
             beat: 1.2,
         });
         let mut timeline = Timeline::default();

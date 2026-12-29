@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | macOS · Apple Silicon (M1 o successivo) | [DMG](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.dmg) · [ZIP](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-macOS-arm64.zip) | Core Audio |
 | Windows · x64 | [ZIP portatile](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Windows-x64.zip) | WASAPI e ASIO |
-| Linux · x86-64 | [TAR.GZ](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Linux-x64.tar.gz) | ALSA |
+| Linux · x86-64 | [TAR.GZ](https://github.com/fabsguitarspace/Plettro/releases/latest/download/Plettro-Linux-x64.tar.gz) | ALSA e JACK |
 
 [Note dell’ultima versione](https://github.com/fabsguitarspace/Plettro/releases/latest) · [Impronte SHA-256](https://github.com/fabsguitarspace/Plettro/releases/latest/download/SHA256SUMS.txt)
 
@@ -21,7 +21,7 @@ L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puo
 
 ## Esercizio continuo e accordatore
 
-Dalla versione 0.2.4 scegli **16 battute** o **∞ Continuo** prima di partire. Dopo il conteggio iniziale la percentuale si aggiorna mentre suoni. All’inizio considera solo le posizioni ritmiche già trascorse. In modalità continua, dopo 16 battute, ogni nuova posizione valutata sostituisce la più vecchia. Anche le pennate extra e le esclusioni dovute agli Xrun escono dalla finestra. **Stop** conserva il risultato parziale fino alla prossima prova o alla modifica del tempo, della suddivisione o della modalità.
+Dalla versione 0.3.0 scegli **16 battute** o **∞ Continuo** prima di partire. Dopo il conteggio iniziale la percentuale si aggiorna mentre suoni. All’inizio considera solo le posizioni ritmiche già trascorse. In modalità continua, dopo 16 battute, ogni nuova posizione valutata sostituisce la più vecchia. Anche le pennate extra e le esclusioni dovute agli Xrun escono dalla finestra. **Stop** conserva il risultato parziale fino alla prossima prova o alla modifica del tempo, della suddivisione o della modalità.
 
 Usa **Ingresso**, **Esercizio** e **Andamento** per chiudere o riaprire i pannelli. Chiudendo i primi due la percentuale diventa ancora più grande. Plettro ricorda la modalità e i pannelli chiusi.
 
@@ -77,6 +77,8 @@ Se la scheda non compare, chiudi le altre applicazioni che la stanno usando e pr
 
 ### Linux
 
+Dalla 0.3.0 puoi scegliere **ALSA** (predefinito) o **JACK**. Consulta la [guida al routing stereo, alle schede USB e al pacchetto Debian](docs/NOTE-LINUX.md). Il supporto JACK deriva dal [contributo di Somotech](https://github.com/fabsguitarspace/Plettro/pull/1).
+
 Il pacchetto è compilato e testato su Ubuntu 24.04 x86-64. Apri un terminale nella cartella del download ed esegui questi comandi.
 
 ```sh
@@ -84,7 +86,7 @@ tar -xzf Plettro-Linux-x64.tar.gz
 ./plettro
 ```
 
-Plettro usa le sorgenti disponibili tramite ALSA e permette di scegliere l’uscita audio.
+In modalità ALSA, Plettro usa le sorgenti disponibili tramite ALSA e permette di scegliere l’uscita audio.
 
 ### macOS
 
@@ -149,7 +151,7 @@ Usa Rust stabile e Cargo. La [configurazione di GitHub Actions](.github/workflow
 
 - **Windows con WASAPI** — Con i Build Tools MSVC esegui `cargo build --release --locked`.
 - **Windows con WASAPI e ASIO** — Configura anche LLVM e l’SDK Steinberg come nel workflow, poi esegui `cargo build --release --locked --features asio`. Il driver della scheda serve sul PC dove suoni.
-- **Linux** — Installa le librerie di sviluppo ALSA, Wayland, X11, xkbcommon e Vulkan, poi esegui `cargo build --release --locked`.
+- **Linux** — Installa le librerie di sviluppo ALSA, JACK (libjack-jackd2-dev), Wayland, X11, xkbcommon e Vulkan, poi esegui `cargo build --release --locked`.
 
 ## Compilazione su macOS
 

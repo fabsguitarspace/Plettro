@@ -304,10 +304,21 @@ impl App {
                 permission::Access::Ready => {}
             }
             self.cal.waiting = false;
-            self.cal.stream = self
-                .devices
-                .get(self.device)
-                .and_then(|(_, (dev, _))| self.open_audio(dev, Some(self.cal.probe.clone())).ok());
+            if self.prefs.use_jack() {
+                #[cfg(target_os = "linux")]
+                {
+                    let probe = self.cal.probe.clone();
+                    self.start_jack(crate::audio::jack_stream::Mode::Calibration(probe));
+                    // Without connections the routing panel replaces the dialog.
+                    if !self.cal.open {
+                        return;
+                    }
+                }
+            } else {
+                self.cal.stream = self.devices.get(self.device).and_then(|(_, (dev, _))| {
+                    self.open_audio(dev, Some(self.cal.probe.clone())).ok()
+                });
+            }
             if self.cal.stream.is_none() {
                 self.trace.fail("calibration.open", None);
                 self.cal.failure = Some(Failure::Audio);

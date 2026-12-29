@@ -17,6 +17,10 @@ pub struct Flow {
     last_ms: AtomicU32,
 }
 impl Flow {
+    #[cfg(target_os = "linux")]
+    pub fn jack(&self, rate: u32, channels: u8) {
+        let _ = self.format.set(format!("{rate} Hz / F32 / {channels} ch"));
+    }
     pub fn configure(&self, c: &cpal::SupportedStreamConfig) {
         let _ = self.format.set(format!(
             "{} Hz / {:?} / {} ch",
@@ -72,7 +76,9 @@ pub struct Trace {
 }
 impl Trace {
     pub fn new(p: &Preferences, mode: &str) -> Self {
-        let backend = if cfg!(windows) {
+        let backend = if p.use_jack() {
+            "JACK"
+        } else if cfg!(windows) {
             if p.use_asio() {
                 "ASIO"
             } else {
@@ -85,7 +91,7 @@ impl Trace {
         };
         let settings = format!(
             "{mode} | {backend} | channel={} | {} BPM | notes/beat={}\nmanual_offset={} ms | gain={} sensitivity={} | click={}% guide={}%",
-            p.channel,p.bpm,PATTERNS[p.pattern].1,p.offset,p.gain,p.sense,p.click_percent,
+            if p.use_jack(){1}else{p.channel},p.bpm,PATTERNS[p.pattern].1,p.offset,p.gain,p.sense,p.click_percent,
             if p.guide { p.guide_percent } else { 0 }
         );
         Self {

@@ -53,6 +53,14 @@ pub enum Message {
     Tuner,
     ExerciseSettings,
     Pluck,
+    #[cfg(target_os = "linux")]
+    JackOffline,
+    #[cfg(target_os = "linux")]
+    Outputs,
+    #[cfg(target_os = "linux")]
+    RouteError,
+    #[cfg(target_os = "linux")]
+    Unlinked,
     Credits,
     Close,
     Quarter,
@@ -190,6 +198,14 @@ Message::Window16=>["Ultime 16", "Last 16", "Últimos 16", "16 dernières", "Let
 Message::Tuner=>["Accordatore", "Tuner", "Afinador", "Accordeur", "Stimmgerät", "调音器", "チューナー"],
 Message::ExerciseSettings=>["Esercizio", "Exercise", "Ejercicio", "Exercice", "Übung", "练习", "練習"],
 Message::Pluck=>["Suona una corda alla volta", "Play one string at a time", "Toca una cuerda a la vez", "Jouez une corde à la fois", "Eine Saite anschlagen", "一次拨一根弦", "1弦ずつ弾いてください"],
+#[cfg(target_os="linux")]
+Message::JackOffline=>["JACK non disponibile · premi Aggiorna", "JACK unavailable · press Refresh", "JACK no disponible · pulsa Actualizar", "JACK indisponible · Actualiser", "JACK nicht verfügbar · Aktualisieren", "JACK 不可用，请刷新", "JACK に接続できません。更新してください"],
+#[cfg(target_os="linux")]
+Message::Outputs=>["Uscite", "Outputs", "Salidas", "Sorties", "Ausgänge", "输出", "出力"],
+#[cfg(target_os="linux")]
+Message::RouteError=>["Collegamento JACK non riuscito", "JACK connection failed", "Error de conexión JACK", "Échec de connexion JACK", "JACK-Verbindung fehlgeschlagen", "JACK 连接失败", "JACK 接続失敗"],
+#[cfg(target_os="linux")]
+Message::Unlinked=>["Nessun collegamento", "No connections", "Sin conexiones", "Aucune connexion", "Keine Verbindung", "未连接", "未接続"],
 Message::Credits=>["Crediti","Credits","Créditos","Crédits","Mitwirkende","制作人员","クレジット"],
 Message::Close=>["Chiudi","Close","Cerrar","Fermer","Schließen","关闭","閉じる"],
 Message::Quarter=>["Quarti","Quarter notes","Negras","Noires","Viertel","四分音符","4分音符"],
