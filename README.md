@@ -19,6 +19,8 @@
 
 L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
 
+Puoi regolare gli slider anche da tastiera. Raggiungili con **Tab**, poi usa le **frecce** per variare di 1, **Pag su/Pag giù** per variare di 10 e **Inizio/Fine** per andare agli estremi. I lettori di schermo ne leggono nome e valore.
+
 ## Aggiornamenti
 
 Dalla versione 0.2.1, all’avvio Plettro consulta l’API pubblica di GitHub in background. Confronta la versione installata con il tag dell’ultima release stabile secondo SemVer. Se è disponibile una nuova versione, **Crediti** si illumina e mostra il numero della nuova release. Apri **Crediti → Scarica** per scegliere il pacchetto su GitHub.

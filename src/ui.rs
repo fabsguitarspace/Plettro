@@ -68,13 +68,33 @@ fn stepper(key: &str, value: String, enabled: bool, delta: fn(&mut App, i32)) ->
             move |s| delta(s, 1),
         ))
 }
-fn slider(key: &str, w: f32, value: f32, enabled: bool, set: fn(&mut App, f32)) -> El {
-    let x = value * (w - 12.);
+/// `min..=max` in whole units: arrows move by one, Page Up/Down by ten, Home/End to the ends.
+struct Scale {
+    min: f64,
+    max: f64,
+    unit: &'static str,
+    get: fn(&App) -> f64,
+    set: fn(&mut App, f64),
+}
+fn slider(key: &str, name: &str, w: f32, s: &App, enabled: bool, scale: Scale) -> El {
+    let Scale {
+        min,
+        max,
+        unit,
+        get,
+        set,
+    } = scale;
+    let value = get(s).clamp(min, max);
+    let x = ((value - min) / (max - min)) as f32 * (w - 12.);
     let track = el()
         .key(key.to_owned())
         .role("slider")
-        .label(key.to_owned())
+        .label(name.to_owned())
+        .range_value(value, min, max)
+        .range_step(1.)
+        .a11y_value(format!("{value}{unit}"))
         .size(w, 28.)
+        .radius(6.)
         .child(el().size(w, 5.).absolute(0., 12.).radius(3.).fill(LINE))
         .child(
             el().size(x + 6., 5.)
@@ -84,12 +104,30 @@ fn slider(key: &str, w: f32, value: f32, enabled: bool, set: fn(&mut App, f32)) 
         )
         .child(el().size(12., 12.).absolute(x, 8.5).radius(6.).fill(WHITE));
     if enabled {
-        track.on_drag(move |s: &mut App, d: &mut Drag, tx| {
-            tx.instant();
-            s.change(|s| set(s, ((d.x - 6.) / (w - 12.)).clamp(0., 1.)))
-        })
+        track
+            .focusable(true)
+            // macOS otherwise skips sliders unless system keyboard navigation is on.
+            .tab_always(true)
+            .focus_ring(2., 1., WHITE)
+            .on_drag(move |s: &mut App, d: &mut Drag, tx| {
+                tx.instant();
+                let part = ((d.x - 6.) / (w - 12.)).clamp(0., 1.) as f64;
+                s.change(|s| set(s, (min + part * (max - min)).round()))
+            })
+            .on_step(move |s: &mut App, by, tx| {
+                tx.instant();
+                s.change(|s| set(s, (get(s) + by as f64).clamp(min, max)))
+            })
+            .on_step_limit(move |s: &mut App, end, tx| {
+                tx.instant();
+                s.change(|s| set(s, if end { max } else { min }))
+            })
+            .on_set_value(move |s: &mut App, v, tx| {
+                tx.instant();
+                s.change(|s| set(s, v.round().clamp(min, max)))
+            })
     } else {
-        track.opacity(0.45)
+        track.disabled(true).opacity(0.45)
     }
 }
 fn input_panel(s: &App, w: f32, enabled: bool) -> El {
@@ -420,11 +458,18 @@ fn controls(s: &App, enabled: bool) -> El {
                     |s, d| s.prefs.bpm = (s.prefs.bpm + d as f64).clamp(40., 200.),
                 ))
                 .child(slider(
-                    "BPM",
+                    "tempo-slider",
+                    tr(M::Tempo),
                     135.,
-                    (p.bpm as f32 - 40.) / 160.,
+                    s,
                     enabled,
-                    |s, v| s.prefs.bpm = (40. + 160. * v).round() as f64,
+                    Scale {
+                        min: 40.,
+                        max: 200.,
+                        unit: " BPM",
+                        get: |s| s.prefs.bpm,
+                        set: |s, v| s.prefs.bpm = v,
+                    },
                 ))
                 .child(space())
                 .child(label(tr(M::Offset), 13., GRAY))
@@ -439,11 +484,18 @@ fn controls(s: &App, enabled: bool) -> El {
                     |s, d| s.prefs.offset = (s.prefs.offset + d as f64).clamp(-200., 500.),
                 ))
                 .child(slider(
+                    "offset-slider",
                     tr(M::Offset),
                     105.,
-                    (p.offset as f32 + 200.) / 700.,
+                    s,
                     enabled && !p.automatic,
-                    |s, v| s.prefs.offset = (700. * v - 200.).round() as f64,
+                    Scale {
+                        min: -200.,
+                        max: 500.,
+                        unit: " ms",
+                        get: |s| s.prefs.offset,
+                        set: |s, v| s.prefs.offset = v,
+                    },
                 )),
         )
         .child(calibration)
@@ -451,11 +503,18 @@ fn controls(s: &App, enabled: bool) -> El {
             line()
                 .child(label(tr(M::ClickVolume), 13., GRAY))
                 .child(slider(
-                    tr(M::Click),
+                    "click-slider",
+                    tr(M::ClickVolume),
                     150.,
-                    p.click_percent as f32 / 100.,
+                    s,
                     true,
-                    |s, v| s.prefs.click_percent = (100. * v).round() as u32,
+                    Scale {
+                        min: 0.,
+                        max: 100.,
+                        unit: "%",
+                        get: |s| s.prefs.click_percent as f64,
+                        set: |s, v| s.prefs.click_percent = v as u32,
+                    },
                 ))
                 .child(label(format!("{}%", p.click_percent), 13., WHITE))
                 .child(space())
@@ -474,11 +533,18 @@ fn controls(s: &App, enabled: bool) -> El {
                     .w(155.),
                 )
                 .child(slider(
+                    "guide-slider",
                     tr(M::Guide),
                     145.,
-                    (p.guide_percent - 1) as f32 / 99.,
+                    s,
                     p.guide,
-                    |s, v| s.prefs.guide_percent = 1 + (99. * v).round() as u32,
+                    Scale {
+                        min: 1.,
+                        max: 100.,
+                        unit: "%",
+                        get: |s| s.prefs.guide_percent as f64,
+                        set: |s, v| s.prefs.guide_percent = v as u32,
+                    },
                 ))
                 .child(label(format!("{}%", p.guide_percent), 13., WHITE).w(42.)),
         )
@@ -1353,7 +1419,7 @@ fn rune_controls_update_exercise_and_levels() {
         "pattern-4",
         "tempo-plus",
         "guide",
-        "Clic",
+        "click-slider",
         "clean",
         "sense-0",
         "offset-minus",
@@ -1654,4 +1720,103 @@ fn guided_calibration_requires_verified_measurement() {
     assert!(rt.state.prefs.automatic && !rt.state.cal.open);
     press(&mut rt, "manual-offset");
     assert!(!rt.state.prefs.automatic);
+}
+
+#[test]
+fn sliders_work_from_keyboard_and_assistive_technology() {
+    use rune::{
+        a11y::{Action, ActionData},
+        Env, Key, KeyEvent, Mods, Runtime,
+    };
+    let mut state = App::default();
+    state.prefs = super::Preferences::default();
+    state.prefs.automatic = false;
+    state.prefs.offset = -13.5;
+    state.prefs.guide = false;
+    state.prefs.language = Language::It;
+    state.reset();
+    let mut rt = Runtime::new(
+        state,
+        view,
+        (902., 1100.),
+        Env {
+            system_dark: true,
+            scale: 2.,
+        },
+    );
+    rt.frame(0.);
+    fn press(rt: &mut Runtime<App>, key: Key) {
+        rt.key(KeyEvent {
+            key,
+            mods: Mods::default(),
+        });
+        rt.frame(1. / 60.);
+    }
+    fn focus(rt: &mut Runtime<App>, key: &str) {
+        for _ in 0..80 {
+            press(rt, Key::Tab);
+            if rt
+                .elements()
+                .iter()
+                .any(|e| e.focused && e.key.as_deref() == Some(key))
+            {
+                return;
+            }
+        }
+        panic!("Tab never reached {key}");
+    }
+    let slider = |rt: &Runtime<App>, key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+    };
+
+    focus(&mut rt, "tempo-slider");
+    assert!(slider(&rt, "tempo-slider").focus_visible);
+    let bpm = rt.state.prefs.bpm;
+    press(&mut rt, Key::Right);
+    assert_eq!(rt.state.prefs.bpm, bpm + 1.);
+    press(&mut rt, Key::PageUp);
+    assert_eq!(rt.state.prefs.bpm, bpm + 11.);
+    press(&mut rt, Key::End);
+    press(&mut rt, Key::Up);
+    assert_eq!(rt.state.prefs.bpm, 200.);
+    press(&mut rt, Key::Home);
+    press(&mut rt, Key::Left);
+    assert_eq!(rt.state.prefs.bpm, 40.);
+
+    // A calibrated fraction survives single steps, as with the − and + buttons.
+    focus(&mut rt, "offset-slider");
+    press(&mut rt, Key::Right);
+    assert_eq!(rt.state.prefs.offset, -12.5);
+
+    focus(&mut rt, "click-slider");
+    press(&mut rt, Key::Home);
+    assert_eq!(rt.state.prefs.click_percent, 0);
+    assert!(rt.accessibility_action(
+        "click-slider",
+        Action::SetValue,
+        Some(ActionData::NumericValue(35.)),
+    ));
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.prefs.click_percent, 35);
+    assert!(rt.accessibility_action("click-slider", Action::Increment, None));
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.prefs.click_percent, 36);
+    let info = slider(&rt, "click-slider");
+    assert_eq!(
+        (info.role, info.label.as_deref()),
+        ("slider", Some("Volume clic"))
+    );
+    let tree = format!("{:?}", rt.accessibility_json());
+    assert!(tree.contains("36%"), "missing spoken value: {tree}");
+
+    // The guide volume is unavailable while the guide is off.
+    let guide = slider(&rt, "guide-slider");
+    assert!(guide.disabled && !guide.focusable);
+    let before = rt.state.prefs.guide_percent;
+    rt.accessibility_action("guide-slider", Action::Increment, None);
+    rt.frame(1. / 60.);
+    assert_eq!(rt.state.prefs.guide_percent, before);
 }
