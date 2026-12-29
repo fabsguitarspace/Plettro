@@ -6,6 +6,45 @@ use std::sync::{
 };
 use std::time::Instant;
 
+// Device delay declared by the driver, in milliseconds. A session that starts
+// with wrong timestamps shows up here even if no block is lost.
+#[derive(Default)]
+struct Delay {
+    first: OnceLock<f32>,
+    low: AtomicU32,
+    high: AtomicU32,
+    last: AtomicU32,
+}
+impl Delay {
+    // Only the audio callback of the stream writes here.
+    fn add(&self, ms: f32) {
+        let value = ms.to_bits();
+        if self.first.set(ms).is_ok() {
+            self.low.store(value, Relaxed);
+            self.high.store(value, Relaxed);
+        }
+        if ms < f32::from_bits(self.low.load(Relaxed)) {
+            self.low.store(value, Relaxed);
+        }
+        if ms > f32::from_bits(self.high.load(Relaxed)) {
+            self.high.store(value, Relaxed);
+        }
+        self.last.store(value, Relaxed);
+    }
+    fn line(&self) -> String {
+        let Some(first) = self.first.get() else {
+            return "-".into();
+        };
+        let get = |v: &AtomicU32| f32::from_bits(v.load(Relaxed));
+        format!(
+            "first={first:.1} min={:.1} max={:.1} last={:.1} ms",
+            get(&self.low),
+            get(&self.high),
+            get(&self.last)
+        )
+    }
+}
+
 #[derive(Default)]
 pub struct Flow {
     format: OnceLock<String>,
@@ -15,6 +54,7 @@ pub struct Flow {
     blocks: AtomicU32,
     frames: AtomicU32,
     last_ms: AtomicU32,
+    delay: Delay,
 }
 impl Flow {
     #[cfg(target_os = "linux")]
@@ -28,6 +68,9 @@ impl Flow {
             c.sample_format(),
             c.channels()
         ));
+    }
+    pub fn delay(&self, seconds: f64) {
+        self.delay.add((seconds * 1000.) as f32);
     }
     pub fn generation(&self) -> u32 {
         self.xruns.load(std::sync::atomic::Ordering::Acquire)
@@ -50,13 +93,14 @@ impl Flow {
     }
     fn line(&self, label: &str) -> String {
         format!(
-            "{}: {} | blocks={} last={} frames @ {} ms | xruns={}",
+            "{}: {} | blocks={} last={} frames @ {} ms | xruns={} | delay {}",
             label,
             self.format.get().map(String::as_str).unwrap_or("-"),
             self.blocks.load(Relaxed),
             self.frames.load(Relaxed),
             self.last_ms.load(Relaxed),
-            self.generation()
+            self.generation(),
+            self.delay.line()
         )
     }
 }
@@ -225,4 +269,16 @@ fn report_preserves_first_fault_and_omits_personal_data() {
     );
     assert!(!report.to_lowercase().contains("private"));
     assert!(!report.contains("timeout"));
+}
+
+#[test]
+fn report_shows_declared_delays() {
+    let trace = Trace::new(&Preferences::default(), "test");
+    assert!(trace.report().contains("delay -"));
+    for seconds in [0.020, 0.063, 0.0105] {
+        trace.input.delay(seconds);
+    }
+    assert!(trace
+        .report()
+        .contains("delay first=20.0 min=10.5 max=63.0 last=10.5 ms"));
 }

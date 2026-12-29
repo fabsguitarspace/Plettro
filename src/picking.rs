@@ -7,6 +7,11 @@ enum Cycle {
     Stable,
     Unknown,
 }
+enum Check {
+    Pick,
+    Later(f64),
+    Reject,
+}
 enum Candidate {
     Clean(Engine),
     Gain(Box<Spectrum>),
@@ -29,7 +34,7 @@ impl Picking {
         Self {
             source,
             rate: rate as f64,
-            history: vec![0.; rate as usize / 25 + 256],
+            history: vec![0.; rate as usize * 7 / 100 + 256],
             pending: None,
             sensitivity,
             last: -1.,
@@ -159,6 +164,47 @@ impl Picking {
         }
         false
     }
+    // Strings ringing together beat against each other, and a mute also breaks
+    // the cycle. Neither is a pick: a pick adds a burst of high frequencies
+    // above the last 40 ms and does not lower the level that follows it.
+    fn confirm(&self, end: f64, attack: f64) -> Check {
+        let x = &self.history;
+        let ms = (self.rate / 1000.).round() as usize;
+        let back = ((end - attack) * self.rate).round() as usize;
+        let Some(at) = x.len().checked_sub(back).filter(|&at| at >= 41 * ms) else {
+            return Check::Reject;
+        };
+        let level = |from: usize, to: usize| {
+            x[from..to].iter().map(|v| v * v).sum::<f32>() / (to - from) as f32
+        };
+        let bright = |from: usize| {
+            (from..from + 2 * ms)
+                .map(|i| (x[i] - 2. * x[i - 1] + x[i - 2]).powi(2))
+                .sum::<f32>()
+        };
+        // Skip the few loudest windows: the pick often touches the string
+        // shortly before releasing it, and that noise must not hide the attack.
+        let mut ringing: [f32; 36] = std::array::from_fn(|k| bright(at - (k + 3) * ms));
+        ringing.sort_unstable_by(|a, b| b.total_cmp(a));
+        // 3, 4.5 and 6 dB.
+        let gate = ringing[4] * [2., 2.8, 4.][self.sensitivity] + 1e-12;
+        let last = x.len() - 2 * ms;
+        let burst = (0..5)
+            .map(|k| (at + k * ms - ms).min(last))
+            .any(|i| bright(i) > gate);
+        let stop = (at + 11 * ms).min(x.len());
+        if burst && level(at + ms, stop) >= level(at - 11 * ms, at - ms) * 0.5 {
+            return Check::Pick;
+        }
+        // A pick can follow the contact or the mute while it was being checked.
+        let step = ms / 2;
+        (at + 4 * ms..last)
+            .step_by(step)
+            .find(|&i| bright(i) > gate && bright(i) > 2. * bright(i - 2 * ms))
+            .map_or(Check::Reject, |i| {
+                Check::Later(end - (x.len() - i - 2 * ms + step) as f64 / self.rate)
+            })
+    }
     pub fn detect(&mut self, block: &[f32; 128], stamp: f64) -> Option<f64> {
         let len = self.history.len();
         self.history.copy_within(128.., 0);
@@ -220,6 +266,16 @@ impl Picking {
         };
         if attack - self.last < 0.028 {
             return None;
+        }
+        if matches!(self.source, Candidate::Clean(_)) {
+            match self.confirm(end, attack) {
+                Check::Pick => {}
+                Check::Later(t) => {
+                    self.pending = Some((t, true));
+                    return None;
+                }
+                Check::Reject => return None,
+            }
         }
         self.last = attack;
         Some(attack)
@@ -483,6 +539,61 @@ fn slow_eighths_with_vibrato() {
             assert_eq!(hits.len(), 8, "{rate} Hz gain {gain} {hits:?}");
             for (i, t) in hits.iter().enumerate() {
                 assert!((t - 0.05 - i as f64 * 0.6).abs() < 0.004);
+            }
+        }
+    }
+}
+
+// Eighths at 50 BPM on a clean guitar: power chords whose strings beat against
+// each other, or single notes muted before the next one.
+#[test]
+fn clean_chords_and_mutes_are_not_extra_attacks() {
+    let tau = std::f64::consts::TAU;
+    for rate in [44100usize, 48000] {
+        for muted in [false, true] {
+            for sensitivity in 0..3 {
+                let mut p = Picking::new(rate as u32, false, sensitivity);
+                let mut hits = vec![];
+                let mut seed = 7u32;
+                for frame in 0..rate * 6 / 128 {
+                    let mut block = [0.; 128];
+                    for (i, s) in block.iter_mut().enumerate() {
+                        let t = (128 * frame + i) as f64 / rate as f64 - 0.1;
+                        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let noise = seed as f64 / u32::MAX as f64 * 2. - 1.;
+                        *s = 0.0003 * noise as f32;
+                        if !(0. ..5.4).contains(&t) {
+                            continue;
+                        }
+                        let age = t % 0.6;
+                        let root = [82.41, 110., 98.][(t / 0.6) as usize % 3];
+                        let strings: &[f64] = if muted { &[1.] } else { &[1., 1.4983, 2.003] };
+                        let mut v = 0.;
+                        for ratio in strings {
+                            for h in 1..=16 {
+                                let n = h as f64;
+                                let hz = root * ratio * n * (1. + 8e-5 * n * n).sqrt();
+                                let level = (n * 0.53).sin().abs() / n;
+                                v += level
+                                    * (tau * hz * age).sin()
+                                    * (-age * (0.6 + 0.06 * n)).exp();
+                            }
+                        }
+                        if muted && age > 0.45 {
+                            v *= (-(age - 0.45) * 90.).exp();
+                        }
+                        v += 0.3 * noise * (-age * 500.).exp();
+                        *s += (0.16 * v) as f32;
+                    }
+                    if let Some(t) = p.detect(&block, frame as f64 * 128. / rate as f64) {
+                        hits.push(t);
+                    }
+                }
+                let context = format!("{rate} muted {muted} sense {sensitivity} {hits:?}");
+                assert_eq!(hits.len(), 9, "{context}");
+                for (i, t) in hits.iter().enumerate() {
+                    assert!((t - 0.1 - i as f64 * 0.6).abs() < 0.004, "{context}");
+                }
             }
         }
     }

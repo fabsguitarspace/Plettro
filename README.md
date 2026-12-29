@@ -121,12 +121,12 @@ Dalla versione 0.2.1 puoi condividere un rapporto senza registrare la chitarra.
 2. Premi **Diagnostica** in alto e controlla l’anteprima. **Copia rapporto** mette il testo negli appunti.
 3. Incollalo in un messaggio privato oppure apri [una segnalazione pubblica su GitHub](https://github.com/fabsguitarspace/Plettro/issues/new). Aggiungi modello della scheda, versione del sistema operativo e cosa hai sentito, ad esempio “il conteggio si ferma dopo due clic”.
 
-Plettro conserva in memoria solo i dati tecnici dell’ultimo tentativo. Il conteggio nel rapporto indica i clic generati, che possono differire da quelli effettivamente ascoltati. Il rapporto esclude audio, nomi dei dispositivi e percorsi locali. Nessun dato viene inviato automaticamente.
+Plettro conserva in memoria solo i dati tecnici dell’ultimo tentativo. Il conteggio nel rapporto indica i clic generati, che possono differire da quelli effettivamente ascoltati. La voce **delay** riporta i ritardi di ingresso e uscita dichiarati dal driver: se tutte le note risultano spostate della stessa quantità, copia il rapporto prima di chiudere Plettro. Il rapporto esclude audio, nomi dei dispositivi e percorsi locali. Nessun dato viene inviato automaticamente.
 
 ## Primo esercizio
 
 1. Collega la chitarra all’interfaccia audio, seleziona **Ingresso** e **Canale** e premi **Prova ingresso**. Al primo avvio, consenti a Plettro di accedere al microfono.
-2. Controlla il livello mentre suoni. Scegli **Pulito** o **Distorto** e regola la sensibilità in base al segnale.
+2. Controlla il livello mentre suoni. Scegli **Pulito** o **Distorto** e regola la sensibilità in base al segnale. In **Pulito** le corde che continuano a suonare e gli smorzamenti non vengono contati come pennate.
 3. Imposta **80 BPM** e scegli **Ottavi**. Attiva **Guida attacchi** per ascoltare due pennate di riferimento per ogni clic. Usa le cuffie per evitare che il microfono capti la guida.
 4. Premi **Inizia esercizio**. Ascolta i quattro clic di conteggio, poi suona otto pennate per battuta. In 16 battute avrai eseguito 128 pennate.
 

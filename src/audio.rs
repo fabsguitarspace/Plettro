@@ -475,6 +475,8 @@ impl Session {
                         ic.config(),
                         move |data: &[T], info: &cpal::InputCallbackInfo| {
                             stats.input.block(data.len() / inch, stats.ms());
+                            let stamp_in = info.timestamp();
+                            stats.input.delay(diff(stamp_in.callback, stamp_in.capture));
                             let Some(&start) = clock.get() else { return };
                             let time = diff(info.timestamp().capture, start);
                             #[cfg(target_os = "linux")]
@@ -564,6 +566,7 @@ impl Session {
                             stats.output.block(data.len() / outch, stats.ms());
                             let timestamp = info.timestamp();
                             let t = timestamp.playback;
+                            stats.output.delay(diff(t, timestamp.callback));
                             let start = *origin.get_or_init(|| t);
                             let base = diff(t, start);
                             if base < 0.35 {

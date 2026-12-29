@@ -53,6 +53,8 @@ impl Session {
         // JACK reports port latencies. The manual offset or profile only
         // corrects the residual, as with the other drivers.
         let capture_latency = capture as f64 / rate;
+        trace.input.delay(capture_latency);
+        trace.output.delay(playback as f64 / rate);
         let latency = capture_latency + playback as f64 / rate;
         let correction = p.correction(&route);
         let offset = correction / 1000. + latency;
