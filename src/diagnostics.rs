@@ -57,6 +57,7 @@ impl Flow {
     }
 }
 pub struct Trace {
+    continuous: bool,
     pub timing: crate::calibration::Timing,
     stop: OnceLock<String>,
     start: Instant,
@@ -88,6 +89,7 @@ impl Trace {
             if p.guide { p.guide_percent } else { 0 }
         );
         Self {
+            continuous: p.continuous,
             timing: Default::default(),
             stop: OnceLock::new(),
             start: Instant::now(),
@@ -185,10 +187,10 @@ impl Trace {
             })
             .unwrap_or_else(|| "none".into());
         format!(
-            "Plettro {} | {} {}\n{}\n{}\n{}\nCount-in rendered: {}/4 | beats: {}/64\nApplied offset: {} ms\nInput peak: {:.4} | alternate channel: {}\nExcluded notes: {}\nFirst error: {}{}",
+            "Plettro {} | {} {}\n{}\n{}\n{}\nCount-in rendered: {}/4 | beats: {}/{}\nApplied offset: {} ms\nInput peak: {:.4} | alternate channel: {}\nExcluded notes: {}\nFirst error: {}{}",
             env!("CARGO_PKG_VERSION"),std::env::consts::OS,std::env::consts::ARCH,
             self.settings,self.input.line("IN"),self.output.line("OUT"),
-            clicks.min(4),clicks.saturating_sub(4),self.timing.applied.get().map(|m|format!("{m:.2}")).unwrap_or_else(||"-".into()),f32::from_bits(self.selected_peak.load(Relaxed)),self.alternate(),self.excluded.load(Relaxed),err,self.stop.get().map(String::as_str).unwrap_or_default()
+            clicks.min(4),clicks.saturating_sub(4),if self.continuous{"continuous"}else{"64"},self.timing.applied.get().map(|m|format!("{m:.2}")).unwrap_or_else(||"-".into()),f32::from_bits(self.selected_peak.load(Relaxed)),self.alternate(),self.excluded.load(Relaxed),err,self.stop.get().map(String::as_str).unwrap_or_default()
         )
     }
 }

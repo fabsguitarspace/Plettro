@@ -2,6 +2,7 @@
 pub struct Engine {
     pub notes: Vec<f64>,
     pub step: f64,
+    shifted: bool,
     extra: usize,
     excluded: Vec<bool>,
     gaps: Vec<(f64, f64)>,
@@ -79,7 +80,11 @@ impl Engine {
     }
     fn assign(&mut self, ms: f64) -> f64 {
         let pos = (ms / self.step + 0.5).floor();
-        if !ms.is_finite() || ms < -150. || pos < 0. || pos >= self.notes.len() as f64 {
+        if !ms.is_finite()
+            || (!self.shifted && ms < -150.)
+            || pos < 0.
+            || pos >= self.notes.len() as f64
+        {
             return f64::NAN;
         }
         if self.excluded[pos as usize] || self.gaps.iter().any(|&(a, b)| ms >= a && ms <= b) {
@@ -128,21 +133,37 @@ impl Engine {
         attack
     }
     pub fn result(&self) -> [f64; 5] {
+        self.result_until(self.notes.len())
+    }
+    pub fn eligible_until(&self, n: usize) -> usize {
+        self.excluded.iter().take(n).filter(|x| !**x).count()
+    }
+    pub fn result_until(&self, n: usize) -> [f64; 5] {
+        let eligible = self.eligible_until(n);
         let mut good = 0;
         let mut hits = 0;
         let mut sum = 0.;
-        for &d in self.notes.iter().filter(|x| x.is_finite()) {
+        for &d in self.notes.iter().take(n).filter(|x| x.is_finite()) {
             hits += 1;
             sum += d;
             if d.abs() <= self.limit() {
                 good += 1
             }
         }
+        let extra = if n >= self.notes.len() {
+            self.extra
+        } else {
+            self.attacks
+                .iter()
+                .filter(|&&ms| (ms / self.step + 0.5).floor() < n as f64)
+                .count()
+                .saturating_sub(hits)
+        };
         [
-            (100. * good as f64 / (self.eligible() + self.extra) as f64).round(),
+            (100. * good as f64 / (eligible + extra) as f64).round(),
             good as f64,
-            (self.eligible() - hits) as f64,
-            self.extra as f64,
+            (eligible - hits) as f64,
+            extra as f64,
             sum / hits as f64,
         ]
     }
@@ -272,4 +293,77 @@ fn gap_between_targets_preserves_legitimate_misses_and_extras() {
     assert_eq!(engine.result(), [1., 1., 127., 1., 0.]);
     assert!(engine.hit(34090.).is_nan());
     assert_eq!(engine.hit(34200.), 0.);
+}
+
+// Keep absolute timestamps for one rolling window and a short lookahead.
+// This includes early attacks received before their target has entered the chart.
+#[derive(Default)]
+pub struct Rolling {
+    pub first: usize,
+    pub closed: usize,
+    attacks: Vec<f64>,
+    gaps: Vec<(f64, f64)>,
+}
+impl Rolling {
+    pub fn advance(&mut self, engine: &mut Engine, elapsed_ms: f64) {
+        // Wait for the midpoint and detector confirmation before counting a miss.
+        let closed = (((elapsed_ms - 40.) / engine.step + 0.5).floor() as usize).max(self.closed);
+        self.closed = closed;
+        let first = closed.saturating_sub(engine.notes.len());
+        if first == self.first {
+            return;
+        }
+        self.first = first;
+        engine.shifted = true;
+        let start = first as f64 * engine.step;
+        let cutoff = start - engine.step / 2.;
+        self.attacks.retain(|&t| t >= cutoff);
+        self.gaps.retain(|&(_, to)| to >= cutoff);
+        engine.notes.fill(f64::NAN);
+        engine.excluded.fill(false);
+        engine.gaps.clear();
+        engine.attacks.clear();
+        engine.extra = 0;
+        for &(from, to) in &self.gaps {
+            engine.exclude(from - start, to - start);
+        }
+        for &t in &self.attacks {
+            engine.hit(t - start);
+        }
+    }
+    pub fn hit(&mut self, engine: &mut Engine, ms: f64) -> f64 {
+        let start = self.first as f64 * engine.step;
+        if ms < start - engine.step / 2. || self.gaps.iter().any(|&(a, b)| ms >= a && ms <= b) {
+            return f64::NAN;
+        }
+        self.attacks.push(ms);
+        let t = ms - start;
+        if t >= (engine.notes.len() as f64 - 0.5) * engine.step {
+            return t - (t / engine.step).round() * engine.step;
+        }
+        engine.hit(t)
+    }
+    pub fn gap(&mut self, engine: &mut Engine, from: f64, to: f64) -> f64 {
+        let start = self.first as f64 * engine.step;
+        self.gaps.push((from, to));
+        engine.exclude(from - start, to - start)
+    }
+}
+
+#[test]
+fn continuous_window_discards_old_extras_gaps_and_misses() {
+    let mut e = Engine::new(120., 1, 0.002);
+    let mut window = Rolling::default();
+    window.hit(&mut e, 0.);
+    window.hit(&mut e, 10.);
+    window.advance(&mut e, 300.);
+    assert_eq!(e.result_until(1)[0], 50.);
+    window.gap(&mut e, 995., 1010.);
+    for i in 3..=1000 {
+        window.hit(&mut e, i as f64 * 500. - 10.);
+        window.advance(&mut e, i as f64 * 500. + 300.);
+    }
+    assert_eq!(window.first, 937);
+    assert_eq!(e.result(), [100., 64., 0., 0., -10.]);
+    assert!(window.attacks.len() <= 65 && window.gaps.is_empty());
 }

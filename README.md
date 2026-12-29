@@ -15,9 +15,17 @@
 
 [Note dell’ultima versione](https://github.com/fabsguitarspace/Plettro/releases/latest) · [Impronte SHA-256](https://github.com/fabsguitarspace/Plettro/releases/latest/download/SHA256SUMS.txt)
 
-**Plettro** è un’app desktop per macOS, Windows e Linux che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Dopo **16 battute in 4/4** ottieni un punteggio e un riepilogo degli attacchi a tempo, mancanti ed extra.
+**Plettro** è un’app desktop per macOS, Windows e Linux che misura la precisione di ogni pennata. Mentre suoni, il grafico mostra di quanti millisecondi anticipi o ritardi rispetto alla suddivisione scelta. Puoi fermarti dopo **16 battute in 4/4** oppure proseguire in modalità **∞ Continuo**.
 
 L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puoi quindi esercitarti anche su una sola nota, lasciandola risuonare tra una pennata e l’altra.
+
+## Esercizio continuo e accordatore
+
+Dalla versione 0.2.4 scegli **16 battute** o **∞ Continuo** prima di partire. Dopo il conteggio iniziale la percentuale si aggiorna mentre suoni. All’inizio considera solo le posizioni ritmiche già trascorse. In modalità continua, dopo 16 battute, ogni nuova posizione valutata sostituisce la più vecchia. Anche le pennate extra e le esclusioni dovute agli Xrun escono dalla finestra. **Stop** conserva il risultato parziale fino alla prossima prova o alla modifica del tempo, della suddivisione o della modalità.
+
+Usa **Ingresso**, **Esercizio** e **Andamento** per chiudere o riaprire i pannelli. Chiudendo i primi due la percentuale diventa ancora più grande. Plettro ricorda la modalità e i pannelli chiusi.
+
+A esercizio fermo scegli la sorgente e il canale della chitarra, poi apri **Accordatore**. Suona una corda alla volta e smorza le altre. La nota più vicina e la frequenza sono calcolate con riferimento La4 a 440 Hz. A sinistra il suono è calante, a destra è crescente. L’indicatore diventa verde entro ±3 cent. In accordatura standard le corde dalla più grave alla più acuta sono E2, A2, D3, G3, B3 ed E4. Chiudi l’accordatore prima di avviare l’esercizio.
 
 Puoi regolare gli slider anche da tastiera. Raggiungili con **Tab**, poi usa le **frecce** per variare di 1, **Pag su/Pag giù** per variare di 10 e **Inizio/Fine** per andare agli estremi. I lettori di schermo ne leggono nome e valore.
 
@@ -165,6 +173,10 @@ Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, 
 [Fabrizio's Guitar Space su YouTube](https://www.youtube.com/@fabsguitarspace)
 
 ## Licenza
+
+Icone musicali di [Arcticons](https://github.com/Arcticons-Team/Arcticons), adattate per dimensioni, spessore e colore. [Attribuzione e licenza CC BY-SA 4.0](assets/arcticons/NOTICE.txt).
+
+Altre icone dell’interfaccia da [Phosphor Icons 2.1.1](https://github.com/phosphor-icons/core), © 2023 Phosphor Icons, [licenza MIT](assets/phosphor/LICENSE).
 
 Plettro è distribuito con [GNU GPL versione 3](LICENSE) (GPL-3.0-only), senza garanzia. Le dipendenze mantengono le rispettive licenze.
 

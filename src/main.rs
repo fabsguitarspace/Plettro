@@ -6,6 +6,7 @@ use preferences::Preferences;
 mod audio;
 mod calibration;
 mod diagnostics;
+mod tuner;
 mod updates;
 use diagnostics::Trace;
 mod meter;
@@ -59,6 +60,7 @@ struct App {
     prefs: Preferences,
     save_error: bool,
     session: Option<Session>,
+    rolling: plettro::Rolling,
     engine: Engine,
     last: f64,
     status: M,
@@ -66,6 +68,7 @@ struct App {
     done: bool,
     meter: meter::Meter,
     preview: Option<audio::Preview>,
+    tuning: bool,
     preview_wait: bool,
 }
 impl Default for App {
@@ -99,6 +102,7 @@ impl Default for App {
             prefs,
             save_error: false,
             session: None,
+            rolling: Default::default(),
             engine: Engine::new(90., 2, 0.002),
             last: f64::NAN,
             status: M::Ready,
@@ -106,6 +110,7 @@ impl Default for App {
             done: false,
             meter: Default::default(),
             preview: None,
+            tuning: false,
             preview_wait: false,
         };
         app.check_channel();
@@ -115,6 +120,7 @@ impl Default for App {
 }
 impl App {
     fn reset(&mut self) {
+        self.rolling = Default::default();
         self.engine = Engine::new(
             self.prefs.bpm,
             PATTERNS[self.prefs.pattern].1,
@@ -152,6 +158,7 @@ impl App {
                     self.prefs.channel - 1,
                     self.prefs.gain,
                     self.prefs.sense,
+                    self.tuning,
                 ) {
                     Ok(stream) => {
                         self.preview = Some(stream);
@@ -171,6 +178,7 @@ impl App {
         self.preview = None;
         self.preview_wait = false;
         if self.session.take().is_some() {
+            self.done = self.prefs.continuous && self.rolling.closed > 0;
             self.trace.stopped();
             self.status = M::Stopped;
             self.meter = Default::default();
@@ -233,6 +241,21 @@ impl App {
             },
         )
     }
+    fn scored_notes(&self) -> usize {
+        if self.prefs.continuous {
+            self.rolling.closed.min(self.engine.notes.len())
+        } else if self.done {
+            self.engine.notes.len()
+        } else if self.session.is_some() {
+            (((self.beat * 60000. / self.prefs.bpm - self.effective_ms().max(0.) - 40.)
+                / self.engine.step
+                + 0.5)
+                .floor() as usize)
+                .min(self.engine.notes.len())
+        } else {
+            0
+        }
+    }
     fn effective_ms(&self) -> f64 {
         self.trace
             .timing
@@ -261,11 +284,20 @@ impl App {
             return;
         };
         self.beat = seconds / s.beat - 4.;
+        let continuous = self.prefs.continuous;
+        if continuous && !recovering {
+            let elapsed_ms = self.beat * s.beat * 1000. - self.effective_ms().max(0.);
+            self.rolling.advance(&mut self.engine, elapsed_ms);
+        }
         for event in s.hits.try_iter() {
             let t = match event {
                 audio::Event::Attack(t) => t,
                 audio::Event::Gap { from, to } => {
-                    self.last = self.engine.exclude(from * 1000., to * 1000.);
+                    self.last = if continuous {
+                        self.rolling.gap(&mut self.engine, from * 1000., to * 1000.)
+                    } else {
+                        self.engine.exclude(from * 1000., to * 1000.)
+                    };
                     self.trace.excluded.store(
                         (self.engine.notes.len() - self.engine.eligible()) as u32,
                         Relaxed,
@@ -273,16 +305,29 @@ impl App {
                     continue;
                 }
             };
-            if t < (-0.15f64).max(-self.engine.step / 2000.) || t >= 64. * s.beat {
+            if t < (-0.15f64).max(-self.engine.step / 2000.) || (!continuous && t >= 64. * s.beat) {
                 continue;
             }
 
-            let d = self.engine.hit(t * 1000.);
+            let d = if continuous {
+                self.rolling.hit(&mut self.engine, t * 1000.)
+            } else {
+                self.engine.hit(t * 1000.)
+            };
             if d.is_finite() {
                 self.last = d
             }
         }
-        if !recovering && seconds >= 68. * s.beat + (self.effective_ms() / 1000.).max(0.) + 0.12 {
+        if continuous {
+            self.trace.excluded.store(
+                (self.engine.notes.len() - self.engine.eligible()) as u32,
+                Relaxed,
+            );
+        }
+        if !continuous
+            && !recovering
+            && seconds >= 68. * s.beat + (self.effective_ms() / 1000.).max(0.) + 0.12
+        {
             self.session = None;
             self.done = true;
             self.status = M::Results;
@@ -386,7 +431,10 @@ impl App {
         let device = self.device;
         apply(self);
         if self.prefs != old {
-            if old.pattern != self.prefs.pattern || old.bpm != self.prefs.bpm {
+            if old.continuous != self.prefs.continuous
+                || old.pattern != self.prefs.pattern
+                || old.bpm != self.prefs.bpm
+            {
                 self.reset()
             }
             if let Some(s) = &self.session {

@@ -1,6 +1,9 @@
 use super::{App, Relaxed, PATTERNS};
+#[path = "icons.rs"]
+mod icons;
 use crate::i18n::{Language, Message as M};
 use crate::updates::{self, State as Update};
+use icons::Icon;
 use rune::{col, el, row, text, Color, Cx, Drag, El, ScrollSpec, TextStyle};
 const fn rgb(r: f32, g: f32, b: f32) -> Color {
     Color { r, g, b, a: 1. }
@@ -32,6 +35,51 @@ fn button(
     enabled: bool,
     f: impl Fn(&mut App) + 'static,
 ) -> El {
+    let icon = match key {
+        "diagnostics" => Icon::Pulse,
+        "credits" => Icon::Info,
+        "language" => Icon::Translate,
+        "tuner" => Icon::Fork,
+        "source" => Icon::Strings,
+        "refresh" | "check-updates" => Icon::ArrowsClockwise,
+        "calibrate" => Icon::Crosshair,
+        "cal-start" => Icon::Waveform,
+        "cal-save" => Icon::FloppyDisk,
+        "download-update" => Icon::DownloadSimple,
+        "duration-loop" => Icon::Infinity,
+        "duration-16" => Icon::Metronome,
+        "guide" => {
+            if selected {
+                Icon::SpeakerHigh
+            } else {
+                Icon::SpeakerSlash
+            }
+        }
+        "preview" => {
+            if selected {
+                Icon::Stop
+            } else {
+                Icon::Waveform
+            }
+        }
+        _ => return action(key, title, None, selected, enabled, f),
+    };
+    action(key, title, Some(icon), selected, enabled, f)
+}
+fn action(
+    key: &str,
+    title: &str,
+    icon: Option<Icon>,
+    selected: bool,
+    enabled: bool,
+    f: impl Fn(&mut App) + 'static,
+) -> El {
+    let caption = label(title, 13., if selected { BG } else { WHITE });
+    let content = if let Some(icon) = icon {
+        line().gap(6.).child(icon.view(selected)).child(caption)
+    } else {
+        caption
+    };
     let b = el()
         .key(key.to_string())
         .role("button")
@@ -39,10 +87,10 @@ fn button(
         .focusable(enabled)
         .center()
         .h(31.)
-        .px(11.)
+        .px(if icon.is_some() { 8. } else { 11. })
         .radius(8.)
         .fill(if selected { LIME } else { CTRL })
-        .child(label(title, 13., if selected { BG } else { WHITE }));
+        .child(content);
     if enabled {
         b.on_press(move |s: &mut App| s.change(&f))
     } else {
@@ -139,7 +187,7 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
         .get(s.device)
         .map(|d| d.0.as_str())
         .unwrap_or(tr(M::Absent));
-    let title = format!("{}  ▾", name.chars().take(31).collect::<String>());
+    let title = format!("{}  ▾", name.chars().take(27).collect::<String>());
     let mut panel = col()
         .w_full()
         .gap(10.)
@@ -572,7 +620,7 @@ fn dot(x: f32, y: f32, r: f32, c: Color) -> El {
 fn oscillators(s: &App, w: f32) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
-    let playing = s.session.is_some() && (-4. ..64.).contains(&s.beat);
+    let playing = s.session.is_some() && s.beat >= -4. && (s.prefs.continuous || s.beat < 64.);
     let mid = w / 2.;
     let switches = line()
         .child(label(tr(M::Visuals), 13., GRAY))
@@ -696,6 +744,217 @@ fn cursors_cross_on_the_grid() {
         }
     }
 }
+fn dashboard(s: &App, enabled: bool) -> El {
+    let p = &s.prefs;
+    let tr = |k| p.language.text(k);
+    let n = s.scored_notes();
+    let [score, good, ..] = s.engine.result_until(n);
+    let value = if score.is_finite() {
+        format!("{score:.0}%")
+    } else {
+        "—".to_string()
+    };
+    let bar = if p.continuous {
+        tr(M::Window16)
+    } else {
+        tr(M::Fixed16)
+    };
+    let mode = line()
+        .child(button(
+            "duration-16",
+            tr(M::Fixed16),
+            !p.continuous,
+            enabled,
+            |s| s.prefs.continuous = false,
+        ))
+        .child(button(
+            "duration-loop",
+            tr(M::Continuous),
+            p.continuous,
+            enabled,
+            |s| s.prefs.continuous = true,
+        ))
+        .child(button("tuner", tr(M::Tuner), false, enabled, |s| {
+            s.menu = false;
+            s.languages = false;
+            s.output_menu = false;
+            s.tuning = true;
+            s.preview_input();
+        }));
+    let fold = |hidden| {
+        Some(if hidden {
+            Icon::CaretRight
+        } else {
+            Icon::CaretDown
+        })
+    };
+    let sections = line()
+        .child(action(
+            "toggle-input",
+            tr(M::Input),
+            fold(p.hide_input),
+            false,
+            true,
+            |s| {
+                s.prefs.hide_input = !s.prefs.hide_input;
+                s.menu = false;
+                s.output_menu = false;
+            },
+        ))
+        .child(action(
+            "toggle-controls",
+            tr(M::ExerciseSettings),
+            fold(p.hide_controls),
+            false,
+            true,
+            |s| s.prefs.hide_controls = !s.prefs.hide_controls,
+        ))
+        .child(action(
+            "toggle-history",
+            tr(M::History),
+            fold(p.hide_history),
+            false,
+            true,
+            |s| s.prefs.hide_history = !s.prefs.hide_history,
+        ));
+    let compact = p.hide_input && p.hide_controls;
+    line()
+        .w_full()
+        .fill(PANEL)
+        .padding(14.)
+        .radius(16.)
+        .child(col().gap(8.).child(mode).child(sections))
+        .child(space())
+        .child(
+            col()
+                .gap(5.)
+                .child(line().gap(5.).child(Icon::Pick.view(false)).child(label(
+                    tr(M::Accuracy),
+                    14.,
+                    WHITE,
+                )))
+                .child(label(
+                    format!("{bar} · {good}/{}", s.engine.eligible_until(n)),
+                    13.,
+                    GRAY,
+                )),
+        )
+        .child(label(value, if compact { 68. } else { 50. }, LIME).key("score"))
+}
+fn tuner_dialog(s: &App) -> El {
+    let tr = |k| s.prefs.language.text(k);
+    let close = |s: &mut App| {
+        s.tuning = false;
+        s.preview_wait = false;
+        s.preview = None;
+        s.meter = Default::default();
+        s.status = if s.done { M::Results } else { M::Ready };
+    };
+    let hz = s
+        .preview
+        .as_ref()
+        .map(|p| f32::from_bits(p.pitch.load(Relaxed)) as f64)
+        .unwrap_or(0.);
+    let (name, cents) = if hz > 0. {
+        crate::tuner::note(hz)
+    } else {
+        ("—".into(), 0.)
+    };
+    let color = if hz == 0. {
+        GRAY
+    } else if cents.abs() <= 3. {
+        LIME
+    } else if cents < 0. {
+        EARLY
+    } else {
+        LATE
+    };
+    let mut scale = el().size(500., 76.).fill(BG).radius(10.).child(
+        el().size(28., 76.)
+            .absolute(236., 0.)
+            .fill(LIME.alpha(0.13)),
+    );
+    for i in -10i32..=10 {
+        let h = if i % 5 == 0 { 34. } else { 15. };
+        scale = scale.child(
+            el().size(2., h)
+                .absolute(249. + 23. * i as f32, 38. - h / 2.)
+                .fill(if i == 0 { LIME } else { GRAY }),
+        );
+    }
+    if hz > 0. {
+        let x = 250. + 4.6 * cents as f32;
+        scale = scale
+            .child(
+                el().size(4., 54.)
+                    .absolute(x - 2., 11.)
+                    .fill(color)
+                    .radius(2.),
+            )
+            .child(dot(x, 38., 7., color));
+    }
+    let msg = if s.preview.is_none() || s.status == M::OpeningInput {
+        tr(s.status).to_owned()
+    } else if s.trace.alternate() != 0 {
+        format!("{} {}", tr(M::OtherChannel), s.trace.alternate())
+    } else if hz == 0. {
+        tr(M::Pluck).to_owned()
+    } else {
+        s.prefs
+            .language
+            .decimal(format!("{hz:.1} Hz    {cents:+.1} cent"))
+    };
+    let title = tr(M::Tuner);
+    let panel = col()
+        .key("tuner-dialog")
+        .role("dialog")
+        .label(title)
+        .modal(true, close)
+        .w(560.)
+        .padding(24.)
+        .gap(12.)
+        .items_center()
+        .fill(PANEL)
+        .radius(18.)
+        .child(
+            line()
+                .w_full()
+                .child(Icon::Gauge.view(false))
+                .child(label(title, 22., WHITE))
+                .child(space())
+                .child(label("A4 · 440 Hz", 14., GRAY)),
+        )
+        .child(label(name, 68., color))
+        .child(label(msg, 17., WHITE))
+        .child(scale)
+        .child(
+            line()
+                .w(500.)
+                .child(label("−50", 14., EARLY))
+                .child(space())
+                .child(label("0", 14., LIME))
+                .child(space())
+                .child(label("+50", 14., LATE)),
+        )
+        .child(label(
+            format!(
+                "{} {}   ·   E2   A2   D3   G3   B3   E4",
+                tr(M::Channel),
+                s.prefs.channel
+            ),
+            14.,
+            GRAY,
+        ))
+        .child(button("close-tuner", tr(M::Close), true, true, close));
+    el().key("tuner-overlay")
+        .absolute(0., 0.)
+        .w_full()
+        .h_full()
+        .center()
+        .fill(Color::BLACK.alpha(0.7))
+        .child(panel)
+}
+
 fn results(s: &App, width: f32) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
@@ -727,11 +986,19 @@ fn results(s: &App, width: f32) -> El {
             }));
     } else {
         status = status.child(label(
-            format!(
-                "{} {} / 16",
-                tr(M::Bar),
-                ((s.beat / 4.).floor() as i32 + 1).clamp(0, 16)
-            ),
+            if s.prefs.continuous {
+                format!(
+                    "{} {} · ∞",
+                    tr(M::Bar),
+                    ((s.beat / 4.).floor() as i64 + 1).max(0)
+                )
+            } else {
+                format!(
+                    "{} {} / 16",
+                    tr(M::Bar),
+                    ((s.beat / 4.).floor() as i32 + 1).clamp(0, 16)
+                )
+            },
             14.,
             GRAY,
         ));
@@ -739,7 +1006,8 @@ fn results(s: &App, width: f32) -> El {
     let mut beats = line();
     for i in 0..4 {
         let lit = s.session.is_some()
-            && (-4. ..64.).contains(&s.beat)
+            && s.beat >= -4.
+            && (s.prefs.continuous || s.beat < 64.)
             && (s.beat.floor() as i32).rem_euclid(4) == i;
         beats = beats.child(el().size((w - 24.) / 4., 5.).radius(3.).fill(if lit {
             LIME
@@ -780,14 +1048,23 @@ fn results(s: &App, width: f32) -> El {
                 .fill(LIME.alpha(0.08)),
         )
         .child(el().size(w, 1.).fill(LINE).absolute(0., 35.));
-    for i in 1..16 {
+    let per_bar = s.engine.notes.len() / 16;
+    let shift = s.rolling.first % per_bar;
+    for i in 1..=16 {
+        let index = i * per_bar - shift;
+        if index >= s.engine.notes.len() {
+            break;
+        }
         chart = chart.child(
             el().size(1., 70.)
                 .fill(CTRL)
-                .absolute(w * i as f32 / 16., 0.),
+                .absolute(w * index as f32 / s.engine.notes.len() as f32, 0.),
         );
     }
-    let progress = if s.done {
+    let scored = s.scored_notes();
+    let progress = if s.prefs.continuous {
+        scored as f32 / s.engine.notes.len() as f32
+    } else if s.done {
         1.
     } else {
         ((s.beat - s.effective_ms() * s.prefs.bpm / 60000.) / 64.).clamp(0., 1.) as f32
@@ -813,18 +1090,13 @@ fn results(s: &App, width: f32) -> El {
     if s.session.is_some() {
         chart = chart.child(el().size(1., 70.).absolute(w * progress, 0.).fill(WHITE))
     }
-    let [score, good, missing, extra, mean] = s.engine.result();
+    let [_, good, missing, extra, mean] = s.engine.result_until(scored);
     let mut stats = line().justify_between();
     for (i, (name, value)) in [
         (
-            tr(M::Accuracy),
-            if score.is_finite() {
-                format!("{score}%")
-            } else {
-                "—".to_owned()
-            },
+            tr(M::OnTime),
+            format!("{good} / {}", s.engine.eligible_until(scored)),
         ),
-        (tr(M::OnTime), format!("{good} / {}", s.engine.eligible())),
         (tr(M::Missed), format!("{missing} / {extra}")),
         (
             tr(M::Mean),
@@ -839,7 +1111,7 @@ fn results(s: &App, width: f32) -> El {
     .enumerate()
     {
         stats = stats.child(col().gap(4.).child(label(name, 13., GRAY)).child(label(
-            if s.done { &value } else { "—" },
+            if scored > 0 { &value } else { "—" },
             23.,
             if i == 0 { LIME } else { WHITE },
         )));
@@ -869,7 +1141,7 @@ fn results(s: &App, width: f32) -> El {
             color(d),
         )
     };
-    col()
+    let main = col()
         .w_full()
         .padding(20.)
         .radius(18.)
@@ -896,34 +1168,37 @@ fn results(s: &App, width: f32) -> El {
                 ))
                 .child(label(lang.decimal(format!("±{limit:.1} ms")), 13., LIME))
                 .child(label(format!("+{range:.0} ms  {}", tr(M::Late)), 13., LATE)),
-        )
-        .child(
-            line()
-                .pt(5.)
-                .child(label(tr(M::History), 15., WHITE))
-                .child(label(
-                    format!("{}  {}", tr(M::Count), s.engine.count()),
-                    13.,
-                    GRAY,
-                ))
-                .child(space())
-                .child(label(tr(M::Above), 12., GRAY)),
-        )
-        .child(if s.engine.eligible() < s.engine.notes.len() {
-            label(
-                format!(
-                    "Xrun · {} {}",
-                    tr(M::Excluded),
-                    s.engine.notes.len() - s.engine.eligible()
-                ),
+        );
+    if s.prefs.hide_history {
+        return main;
+    }
+    main.child(
+        line()
+            .pt(5.)
+            .child(label(tr(M::History), 15., WHITE))
+            .child(label(
+                format!("{}  {}", tr(M::Count), s.engine.count()),
                 13.,
                 GRAY,
-            )
-        } else {
-            el()
-        })
-        .child(chart)
-        .child(stats)
+            ))
+            .child(space())
+            .child(label(tr(M::Above), 12., GRAY)),
+    )
+    .child(if s.engine.eligible() < s.engine.notes.len() {
+        label(
+            format!(
+                "Xrun · {} {}",
+                tr(M::Excluded),
+                s.engine.notes.len() - s.engine.eligible()
+            ),
+            13.,
+            GRAY,
+        )
+    } else {
+        el()
+    })
+    .child(chart)
+    .child(stats)
 }
 fn open_link(url: &'static str) {
     let program = if cfg!(windows) {
@@ -959,7 +1234,19 @@ fn report_dialog(s: &App, report: &str) -> El {
         .px(14.)
         .radius(8.)
         .fill(LIME)
-        .child(label(copy_title, 14., BG))
+        .child(
+            line()
+                .gap(6.)
+                .child(
+                    if s.copy_ok == Some(true) {
+                        Icon::Check
+                    } else {
+                        Icon::ClipboardText
+                    }
+                    .view(true),
+                )
+                .child(label(copy_title, 14., BG)),
+        )
         .on_press(|s: &mut App, tx: &mut rune::Tx| {
             if let Some(report) = s.report.clone() {
                 tx.copy_then(report, |s: &mut App, result, _| {
@@ -1246,6 +1533,13 @@ fn credits_dialog(s: &App) -> El {
                     GRAY,
                 ))
                 .child(label("Fabrizio's Guitar Space", 23., WHITE))
+                .child(button(
+                    "arcticons",
+                    "Arcticons · CC BY-SA 4.0 ↗",
+                    false,
+                    true,
+                    |_| open_link("https://github.com/Arcticons-Team/Arcticons"),
+                ))
                 .child(
                     button(
                         "youtube",
@@ -1259,7 +1553,7 @@ fn credits_dialog(s: &App) -> El {
                 .child(match &s.updates {
                     Update::Available(v) => button(
                         "download-update",
-                        &format!("{} v{v} ↗", lang.text(M::DownloadUpdate)),
+                        &format!("{} v{v}", lang.text(M::DownloadUpdate)),
                         true,
                         true,
                         |_| open_link(updates::PAGE),
@@ -1296,8 +1590,16 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         line()
             .child(el().key("logo").size(36., 36.).pixels(&s.logo))
             .child(label("Plettro", 27., LIME))
-            .child(if w >= 1020. {
-                label(tr(M::Title), 14., GRAY)
+            .child(if w >= 1060. {
+                label(
+                    if s.prefs.continuous {
+                        tr(M::Continuous)
+                    } else {
+                        tr(M::Title)
+                    },
+                    14.,
+                    GRAY,
+                )
             } else {
                 el()
             })
@@ -1341,9 +1643,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
                 |s| s.languages = !s.languages,
             ))
             .child(
-                button(
+                action(
                     "start",
                     if active { tr(M::Stop) } else { tr(M::Start) },
+                    Some(if active { Icon::Stop } else { Icon::Play }),
                     true,
                     ready,
                     |s| {
@@ -1371,10 +1674,14 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         body = body.child(choices);
     }
-    body = body
-        .child(input_panel(s, w, !active && ready))
-        .child(controls(s, !active && ready))
-        .child(results(s, w));
+    body = body.child(dashboard(s, !active && ready));
+    if !s.prefs.hide_input {
+        body = body.child(input_panel(s, w, !active && ready));
+    }
+    if !s.prefs.hide_controls {
+        body = body.child(controls(s, !active && ready));
+    }
+    body = body.child(results(s, w));
     if s.save_error {
         body = body.child(label(tr(M::SaveError), 13., LATE))
     }
@@ -1388,7 +1695,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .scroll(ScrollSpec::default())
         .child(body);
     let root = el().w_full().h_full().child(page);
-    if s.cal.open {
+    if s.tuning {
+        root.child(tuner_dialog(s))
+    } else if s.cal.open {
         root.child(calibration_dialog(s))
     } else if let Some(report) = s.report.as_deref() {
         root.child(report_dialog(s, report))
@@ -1720,6 +2029,69 @@ fn guided_calibration_requires_verified_measurement() {
     assert!(rt.state.prefs.automatic && !rt.state.cal.open);
     press(&mut rt, "manual-offset");
     assert!(!rt.state.prefs.automatic);
+}
+#[test]
+fn continuous_dashboard_and_tuner() {
+    for language in Language::ALL {
+        let mut state = App::default();
+        state.prefs = super::Preferences {
+            language,
+            ..Default::default()
+        };
+        state.devices.clear();
+        state.reset();
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (800., 570.),
+            rune::Env {
+                system_dark: true,
+                scale: 1.,
+            },
+        );
+        rt.frame(0.);
+        for key in [
+            "start",
+            "credits",
+            "language",
+            "diagnostics",
+            "duration-16",
+            "score",
+        ] {
+            let (x, y) = rt.find(key).unwrap();
+            assert!(
+                x > 0. && x < 800. && y > 0. && y < 570.,
+                "{language:?} {key} {x} {y}"
+            );
+        }
+        for key in [
+            "duration-loop",
+            "toggle-input",
+            "toggle-controls",
+            "toggle-history",
+            "tuner",
+            "close-tuner",
+        ] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{language:?} {key}"));
+            assert!(
+                x > 0. && x < 800. && y > 0. && y < 570.,
+                "{language:?} {key} {x} {y}"
+            );
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            assert_eq!(rt.state.tuning, key == "tuner");
+        }
+        assert!(
+            rt.state.prefs.continuous
+                && rt.state.prefs.hide_input
+                && rt.state.prefs.hide_controls
+                && rt.state.prefs.hide_history
+        );
+        assert!(rt.find("source").is_none() && rt.find("tempo-plus").is_none());
+        assert!(rt.find("score").unwrap().0 < 800.);
+        assert!(rt.state.preview.is_none());
+    }
 }
 
 #[test]

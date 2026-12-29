@@ -7,6 +7,10 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
+    pub continuous: bool,
+    pub hide_input: bool,
+    pub hide_controls: bool,
+    pub hide_history: bool,
     pub language: crate::i18n::Language,
     #[cfg(windows)]
     pub asio: bool,
@@ -33,6 +37,10 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            continuous: false,
+            hide_input: false,
+            hide_controls: false,
+            hide_history: false,
             language: Default::default(),
             #[cfg(windows)]
             asio: false,
@@ -147,6 +155,10 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("plettro-prefs-test-{}.json", std::process::id()));
         let p = Preferences {
+            continuous: true,
+            hide_input: true,
+            hide_controls: true,
+            hide_history: true,
             language: crate::i18n::Language::Ja,
             output: Some("usb:out".into()),
             input: Some("Scarlett 2i2 USB".into()),

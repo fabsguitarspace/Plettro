@@ -1,0 +1,6 @@
+Arcticons Team and contributors — Arcticons
+https://github.com/Arcticons-Team/Arcticons/tree/459a0113a626fa22c74929e544ef93844b2dba51/icons/black
+guitar.svg, guitartuna.svg, tuner_pitched.svg, pro_guitar_tuner.svg, metronome_alt.svg
+Original icons and adapted icons licensed under CC BY-SA 4.0
+https://creativecommons.org/licenses/by-sa/4.0/
+Plettro adaptations: heavier strokes, PNG rendering, scaling and recoloring.

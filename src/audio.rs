@@ -16,6 +16,7 @@ fn click_gain(percent: u32, peak: f32, accent: bool) -> f32 {
 }
 
 struct Guide {
+    continuous: bool,
     division: usize,
     last: usize,
     level: f32,
@@ -36,6 +37,7 @@ impl Guide {
             })
             .collect();
         Self {
+            continuous: false,
             division,
             last: usize::MAX,
             level: 0.,
@@ -47,7 +49,7 @@ impl Guide {
     fn sample(&mut self, now: f64, beat: f64) -> f32 {
         // Use the metronome clock directly so triplets never accumulate rounding error.
         let position = now / beat * self.division as f64;
-        if !(0. ..68. * self.division as f64).contains(&position) {
+        if position < 0. || (!self.continuous && position >= 68. * self.division as f64) {
             return 0.;
         }
         let slot = position.floor() as usize;
@@ -394,6 +396,8 @@ impl Session {
             &tick,
             tick_peak,
         );
+        let continuous = prefs.continuous;
+        guide.continuous = continuous;
         let mut last_beat = -1i32;
         let mut volume = 0.;
         let beat = 60. / bpm;
@@ -592,10 +596,15 @@ impl Session {
                                 // Latch the new volume at each onset, never midway through a click.
                                 if k as i32 != last_beat {
                                     last_beat = k as i32;
-                                    stats
-                                        .clicks
-                                        .store((last_beat + 1).clamp(0, 68) as u32, Relaxed);
-                                    volume = if (0..68).contains(&last_beat) {
+                                    stats.clicks.store(
+                                        if continuous {
+                                            last_beat.saturating_add(1).max(0) as u32
+                                        } else {
+                                            (last_beat + 1).clamp(0, 68) as u32
+                                        },
+                                        Relaxed,
+                                    );
+                                    volume = if last_beat >= 0 && (continuous || last_beat < 68) {
                                         click_gain(
                                             control.load(Relaxed),
                                             tick_peak,
@@ -651,6 +660,7 @@ impl Session {
 }
 
 pub struct Preview {
+    pub pitch: Arc<AtomicU32>,
     pub driver: Driver,
     pub count: Arc<AtomicU32>,
     pub peak: Arc<AtomicU32>,
@@ -685,12 +695,15 @@ impl Preview {
         channel: usize,
         gain: bool,
         sensitivity: usize,
+        tuning: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let peak = Arc::new(AtomicU32::new(0));
         let level = peak.clone();
         let err = trace.clone();
         let count = Arc::new(AtomicU32::new(0));
         let counter = count.clone();
+        let pitch = Arc::new(AtomicU32::new(0));
+        let reading = pitch.clone();
         let device = device.clone();
         let driver = Driver::spawn(trace.clone(), move || {
             let config = trace.check("preview.config", device.default_input_config())?;
@@ -701,6 +714,11 @@ impl Preview {
                 return Err("Canale non disponibile".into());
             }
             let mut detector = Picking::new(config.sample_rate(), gain, sensitivity);
+            let feed = if tuning {
+                Some(crate::tuner::start(config.sample_rate(), reading)?)
+            } else {
+                None
+            };
             let rate = config.sample_rate() as f64;
             let mut samples = [0.; 128];
             let mut index = 0;
@@ -728,7 +746,12 @@ impl Preview {
                                 samples[index] = frame[channel].to_sample::<f32>();
                                 index += 1;
                                 if index == 128 {
-                                    if detector.detect(&samples, frames as f64 / rate).is_some() {
+                                    if let Some(tuner) = &feed {
+                                        tuner.send(samples);
+                                    } else if detector
+                                        .detect(&samples, frames as f64 / rate)
+                                        .is_some()
+                                    {
                                         counter.fetch_add(1, Relaxed);
                                     }
                                     frames += 128;
@@ -746,6 +769,7 @@ impl Preview {
         Ok(Self {
             driver,
             count,
+            pitch,
             peak,
         })
     }
@@ -813,6 +837,10 @@ fn guide_matches_grid_and_switches_at_onsets() {
             assert_eq!(g.sample(onset + 0.03, beat), 0.);
         }
         assert_eq!(g.sample(68. * beat + 1e-9, beat), 0.);
+        g.continuous = true;
+        control.store(80, Relaxed);
+        assert_ne!(g.sample(68. * beat + 1e-9, beat), 0.);
+        assert_ne!(g.sample(400. * beat + 1e-9, beat), 0.);
     }
 }
 
@@ -826,6 +854,47 @@ fn integer_input_levels() {
 mod recovery_tests {
     use super::*;
     use crate::{App, Preferences, M};
+    #[test]
+    fn continuous_survives_bar_16_and_freezes_score_on_stop() {
+        let mut app = App::default();
+        app.prefs = Preferences {
+            continuous: true,
+            bpm: 50.,
+            pattern: 1,
+            ..Default::default()
+        };
+        app.reset();
+        let trace = Arc::new(Trace::new(&app.prefs, "exercise"));
+        app.trace = trace.clone();
+        let (tx, hits) = sync_channel(256);
+        let clock = Arc::new(PlaybackClock::new());
+        clock.anchor(38.867, 0.);
+        app.session = Some(Session {
+            driver: Driver {
+                _stop: std::sync::mpsc::channel().0,
+                ready: Arc::new(AtomicBool::new(true)),
+                started: std::time::Instant::now(),
+            },
+            hits,
+            elapsed: clock.clone(),
+            peak: Default::default(),
+            guide_volume: Default::default(),
+            click_volume: Default::default(),
+            beat: 1.2,
+        });
+
+        clock.anchor(85., 0.);
+        for i in 0..140 {
+            tx.send(Event::Attack(i as f64 * 0.6)).unwrap();
+        }
+        app.poll();
+        assert!(app.session.is_some() && app.rolling.first > 0);
+        assert_eq!(app.engine.result()[0], 100.);
+        app.toggle();
+        assert!(app.done && app.session.is_none());
+        assert_eq!(app.scored_notes(), 128);
+        assert_eq!(app.engine.result()[0], 100.);
+    }
     #[test]
     fn wasapi_50_bpm_resumes_and_scores_only_valid_eighths() {
         let mut app = App::default();
