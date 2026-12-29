@@ -578,7 +578,7 @@ fn controls(s: &App, enabled: bool) -> El {
                         true,
                         |s| s.prefs.guide = !s.prefs.guide,
                     )
-                    .w(155.),
+                    .w(168.),
                 )
                 .child(slider(
                     "guide-slider",

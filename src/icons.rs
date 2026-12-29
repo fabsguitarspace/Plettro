@@ -1,11 +1,7 @@
-//! Arcticons (CC BY-SA 4.0) and Phosphor Icons 2.1.1, rendered from the official SVGs at 3x.
-//! MIT license included in the repository and embedded in the binary.
+//! Arcticons (CC BY-SA 4.0), rendered from the official SVGs at 96 px with a 2.2 stroke.
+//! Attribution included in the repository and embedded in the binary.
 use super::{el, El};
 use std::sync::OnceLock;
-#[used]
-static LICENSE: &[u8; include_bytes!("../assets/phosphor/LICENSE").len()] =
-    include_bytes!("../assets/phosphor/LICENSE");
-
 #[used]
 static ARC_CREDITS: &[u8; include_bytes!("../assets/arcticons/NOTICE.txt").len()] =
     include_bytes!("../assets/arcticons/NOTICE.txt");
@@ -37,16 +33,11 @@ pub enum Icon {
 impl Icon {
     pub fn view(self, dark: bool) -> El {
         macro_rules! image {
-            ($name:literal) => {
-                image!("phosphor", $name)
-            };
-            ($set:literal,$name:literal) => {{
+            ($name:literal) => {{
                 static CACHE: [OnceLock<rune::Pixels>; 2] = [OnceLock::new(), OnceLock::new()];
                 CACHE[dark as usize].get_or_init(|| {
                     let (w, h, mut data) = rune::image::png_rgba_bytes(include_bytes!(concat!(
-                        "../assets/",
-                        $set,
-                        "/",
+                        "../assets/arcticons/",
                         $name,
                         ".png"
                     )))
@@ -59,34 +50,35 @@ impl Icon {
             }};
         }
         let pixels = match self {
-            Self::Play => image!("play"),
-            Self::Stop => image!("stop"),
-            Self::Strings => image!("arcticons", "guitar"),
-            Self::Fork => image!("arcticons", "tuner_pitched"),
-            Self::Pick => image!("arcticons", "guitartuna"),
-            Self::Gauge => image!("arcticons", "pro_guitar_tuner"),
+            Self::Play => image!("mediaplayer_alt"),
+            Self::Stop => image!("square2"),
+            Self::Strings => image!("guitar"),
+            Self::Fork => image!("tuner_pitched"),
+            Self::Pick => image!("guitartuna"),
+            Self::Gauge => image!("pro_guitar_tuner"),
             Self::Pulse => image!("pulse"),
-            Self::Info => image!("info"),
-            Self::Translate => image!("translate"),
-            Self::Infinity => image!("infinity"),
-            Self::Metronome => image!("arcticons", "metronome_alt"),
-            Self::ArrowsClockwise => image!("arrows-clockwise"),
-            Self::Waveform => image!("waveform"),
-            Self::Crosshair => image!("crosshair"),
-            Self::ClipboardText => image!("clipboard-text"),
-            Self::Check => image!("check"),
-            Self::DownloadSimple => image!("download-simple"),
-            Self::FloppyDisk => image!("floppy-disk"),
-            Self::SpeakerHigh => image!("speaker-high"),
-            Self::SpeakerSlash => image!("speaker-slash"),
-            Self::CaretDown => image!("caret-down"),
-            Self::CaretRight => image!("caret-right"),
+            Self::Info => image!("deviceinfo"),
+            Self::Translate => image!("translate_you"),
+            Self::Infinity => image!("loop_infinity"),
+            Self::Metronome => image!("metronome_alt"),
+            Self::ArrowsClockwise => image!("update_me"),
+            Self::Waveform => image!("audio_spectrum_analyzer"),
+            Self::Crosshair => image!("target"),
+            Self::ClipboardText => image!("clipboard"),
+            Self::Check => image!("todo"),
+            Self::DownloadSimple => image!("downloads"),
+            Self::FloppyDisk => image!("saveto"),
+            Self::SpeakerHigh => image!("volume"),
+            Self::SpeakerSlash => image!("adsilence"),
+            Self::CaretDown => image!("triangle"),
+            Self::CaretRight => image!("triangle_right"),
         };
         let size = match self {
             Self::Gauge => 34.,
             Self::Pick => 24.,
             Self::Strings | Self::Fork | Self::Metronome => 21.,
-            _ => 16.,
+            Self::CaretDown | Self::CaretRight => 12.,
+            _ => 18.,
         };
         el().size(size, size).pixels(pixels)
     }

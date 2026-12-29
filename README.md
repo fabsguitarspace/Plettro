@@ -174,9 +174,7 @@ Dal menu in alto a destra puoi scegliere italiano, inglese, spagnolo, francese, 
 
 ## Licenza
 
-Icone musicali di [Arcticons](https://github.com/Arcticons-Team/Arcticons), adattate per dimensioni, spessore e colore. [Attribuzione e licenza CC BY-SA 4.0](assets/arcticons/NOTICE.txt).
-
-Altre icone dell’interfaccia da [Phosphor Icons 2.1.1](https://github.com/phosphor-icons/core), © 2023 Phosphor Icons, [licenza MIT](assets/phosphor/LICENSE).
+Icone di [Arcticons](https://github.com/Arcticons-Team/Arcticons), adattate per dimensioni, spessore e colore. [Attribuzione e licenza CC BY-SA 4.0](assets/arcticons/NOTICE.txt).
 
 Plettro è distribuito con [GNU GPL versione 3](LICENSE) (GPL-3.0-only), senza garanzia. Le dipendenze mantengono le rispettive licenze.
 
