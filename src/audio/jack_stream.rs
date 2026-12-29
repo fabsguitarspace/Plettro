@@ -401,9 +401,16 @@ fn jack_calibration_measures_only_the_residual_and_stops_on_xrun() {
             if interrupted && i > 200 {
                 assert_eq!(out, [0.; 256]);
             }
-            // Rendering faster than real time must not overflow the worker queue.
-            if i % 32 == 0 {
-                std::thread::sleep(std::time::Duration::from_millis(20));
+            // Rendering faster than real time must not overflow the worker queue:
+            // wait until it has measured every return that is already complete.
+            let heard = (i as f64 - 1.) * 256. / 48000. - (capture + playback) as f64 / 48000.;
+            let complete = (heard - crate::calibration::FIRST - 0.57) / crate::calibration::PERIOD;
+            for _ in 0..2000 {
+                if (probe.progress.load(Relaxed) as f64) > complete || probe.result.get().is_some()
+                {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
             if interrupted && i == 260 {
                 break;

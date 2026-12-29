@@ -9,8 +9,8 @@ use std::sync::{
     Arc, OnceLock,
 };
 
-const PERIOD: f64 = 0.82;
-const FIRST: f64 = 0.75;
+pub const PERIOD: f64 = 0.82;
+pub const FIRST: f64 = 0.75;
 const LENGTH: f64 = 0.035;
 pub const N: usize = 20;
 pub const TOTAL: usize = N + 6;

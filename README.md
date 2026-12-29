@@ -126,7 +126,7 @@ Plettro conserva in memoria solo i dati tecnici dell’ultimo tentativo. Il cont
 ## Primo esercizio
 
 1. Collega la chitarra all’interfaccia audio, seleziona **Ingresso** e **Canale** e premi **Prova ingresso**. Al primo avvio, consenti a Plettro di accedere al microfono.
-2. Controlla il livello mentre suoni. Scegli **Pulito** o **Distorto** e regola la sensibilità in base al segnale. In **Pulito** le corde che continuano a suonare e gli smorzamenti non vengono contati come pennate.
+2. Controlla il livello mentre suoni. Scegli **Pulito** o **Distorto** e regola la sensibilità in base al segnale. Scegli in base a ciò che arriva in ingresso: se il suono è pulito usa **Pulito**, anche se poi lo distorci altrove. Le corde che continuano a suonare e gli smorzamenti non vengono contati come pennate. Con molta distorsione parti da **Media**: **Bassa** può perdere qualche attacco.
 3. Imposta **80 BPM** e scegli **Ottavi**. Attiva **Guida attacchi** per ascoltare due pennate di riferimento per ogni clic. Usa le cuffie per evitare che il microfono capti la guida.
 4. Premi **Inizia esercizio**. Ascolta i quattro clic di conteggio, poi suona otto pennate per battuta. In 16 battute avrai eseguito 128 pennate.
 
