@@ -2,6 +2,8 @@
 #[path = "../src/lib.rs"]
 mod engine;
 pub use engine::*;
+#[path = "../src/meter.rs"]
+mod meter;
 use std::ffi::{c_char, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::Ordering::Relaxed;
@@ -65,6 +67,8 @@ unsafe extern "C" fn activate(h: Handle) {
     let p = &mut *h.cast::<Plugin>();
     p.started = false;
     p.results.fill(0.);
+    p.meter = Default::default();
+    p.heard = 0.;
 }
 unsafe extern "C" fn run(h: Handle, n: u32) {
     let p = &mut *h.cast::<Plugin>();
@@ -92,10 +96,13 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
         p.results[0] = 4.;
     }
     p.started = start;
+    let mut amp = 0f32;
     for i in 0..n as usize {
         // Hosts can alias input and output buffers. Read both before writing.
         let l = *p.ports[0].add(i);
         let r = *p.ports[1].add(i);
+        // The louder channel, before click and guide. max() ignores NaN.
+        amp = amp.max(l.abs()).max(r.abs());
         let cue = if start && !p.finished {
             p.sample((l + r) * 0.5)
         } else {
@@ -110,15 +117,27 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
     p.results[13] = p.engine.display_range() as f32;
     p.results[14] = p.engine.limit() as f32;
     p.results[15] = p.engine.notes.len() as f32;
-    for (out, value) in p.ports[13..].iter().zip(p.results) {
+    // The meter also runs with the exercise stopped.
+    if n > 0 {
+        p.heard += n as f64 / p.rate;
+        p.meter.update(amp, p.heard);
+    }
+    let (level, peak, clip) = p.meter.values();
+    let input = [
+        level.clamp(-60., 12.),
+        peak.clamp(-60., 12.),
+        clip as u8 as f32,
+    ];
+    for (out, value) in p.ports[13..].iter().zip(p.results.into_iter().chain(input)) {
         if !out.is_null() {
             **out = value;
         }
     }
 }
 
+const PORTS: usize = 32;
 struct Plugin {
-    ports: [*mut f32; 29],
+    ports: [*mut f32; PORTS],
     rate: f64,
     detectors: [picking::Picking; 2],
     engine: Engine,
@@ -131,6 +150,9 @@ struct Plugin {
     finished: bool,
     settings: [i32; 6],
     results: [f32; 16],
+    meter: meter::Meter,
+    /// Seconds of audio received, the clock of the meter.
+    heard: f64,
 }
 // At 40 BPM a window spans 96 s. Picking guarantees >=28 ms between hits.
 // Include room for lookahead, offset and a partial analysis block.
@@ -141,7 +163,7 @@ impl Plugin {
         let mut window = Rolling::default();
         window.prepare(&mut engine, MAX_ATTACKS);
         Self {
-            ports: [null_mut(); 29],
+            ports: [null_mut(); PORTS],
             rate,
             detectors: [false, true].map(|gain| picking::Picking::new(rate as u32, gain, 1)),
             engine,
@@ -154,6 +176,8 @@ impl Plugin {
             finished: false,
             settings: [0; 6],
             results: [0.; 16],
+            meter: Default::default(),
+            heard: 0.,
         }
     }
     fn start(&mut self, settings: [i32; 6]) {

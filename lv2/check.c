@@ -11,13 +11,15 @@ static void check(const LV2_Descriptor *d,int rate,int loop){
     LV2_Handle p=d->instantiate(d,rate,"./",features);
     assert(p);
     float l[257]={.25f},r[257]={-.25f};
-    float v[29]={[4]=0,200,0,loop,0,1,50,0,0};
+    float v[32]={[4]=0,200,0,loop,0,1,50,0,0};
     for(int i=0;i<4;i++)d->connect_port(p,i,i%2?r:l);
-    for(int i=4;i<29;i++)d->connect_port(p,i,v+i);
+    for(int i=4;i<32;i++)d->connect_port(p,i,v+i);
     d->activate(p);
     d->run(p,0);
     d->run(p,1);
     assert(l[0]==.25f && r[0]==-.25f);
+    // Opposite channels cancel in the detector, not in the meter. No exercise runs.
+    assert(!v[13] && fabs(v[29]+12.04)<.01 && fabs(v[30]+12.04)<.01 && !v[31]);
     v[4]=1;
     int beat=rate*3/10;
     for(int j=0;j<beat*72;j+=257){
@@ -40,6 +42,16 @@ static void check(const LV2_Descriptor *d,int rate,int loop){
     memset(l,0,sizeof l);memset(r,0,sizeof r);
     d->run(p,257);
     assert(l[0]>.3 && v[13]==1 && v[15]==0 && v[20]==0);
+    // Clip lights up, the peak holds, then everything falls back to silence.
+    v[4]=0;
+    r[3]=-1;
+    d->run(p,257);
+    assert(v[29]==0 && v[30]==0 && v[31]==1);
+    memset(l,0,sizeof l);memset(r,0,sizeof r);
+    for(int j=0;j<rate/2;j+=257){d->run(p,257);memset(l,0,sizeof l);memset(r,0,sizeof r);}
+    assert(v[29]<-14 && v[29]>-18 && v[30]==0 && v[31]==1);
+    for(int j=0;j<rate*5;j+=257)d->run(p,257);
+    assert(v[29]==-60 && v[30]==-60 && !v[31]);
     d->cleanup(p);
 }
 int main(int argc,char **argv){

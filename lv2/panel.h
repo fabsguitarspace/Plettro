@@ -4,8 +4,9 @@
 #include <stdio.h>
 #include <string.h>
 enum { RUN=4, BPM, DIV, LOOP, GAIN, SENSE, CLICK, GUIDE, OFFSET,
-       PHASE, BAR, SCORE, DELTA, GOOD, MISS, EXTRA, HITS, POSITION, CURSOR, GUIDE_CURSOR, ELIGIBLE, MEAN, RANGE, LIMIT, TARGETS, PORTS };
-enum { W=560, H=536, WHITE=0xf5f6fa, MUTED=0xabb6c9, GREEN=0x65e3b2,
+       PHASE, BAR, SCORE, DELTA, GOOD, MISS, EXTRA, HITS, POSITION, CURSOR, GUIDE_CURSOR, ELIGIBLE, MEAN, RANGE, LIMIT, TARGETS,
+       LEVEL, PEAK, CLIP, PORTS };
+enum { W=560, H=572, METER=397, CONTROLS=447, WHITE=0xf5f6fa, MUTED=0xabb6c9, GREEN=0x65e3b2,
        GOLD=0xffc073, BG=0x101722, CARD=0x1b2535, FACE=0x1e2327,
        DARK=0x101417, LIME=0xcbfa71, BLUE=0x71c4ff, ORANGE=0xff9b6b, LINE=0x495056 };
 typedef struct {
@@ -46,6 +47,26 @@ static void label(cairo_t *c,int x,int y,int size,int rgb,const char *s,int cent
     cairo_show_text(c,s);
 }
 static int bounded(int v,int lo,int hi) {return v<lo ? lo : v>hi ? hi : v;}
+// Until the host sends the first values the input is silent, not at 0 dBFS.
+static inline void panel_init(Panel *u) {u->v[LEVEL]=u->v[PEAK]=-60;}
+static void input_meter(cairo_t *c,double level,double peak,int clip,int en) {
+    enum { X=92, STEP=6 };
+    char buf[32];
+    label(c,30,METER+10,12,MUTED,en?"Input":"Ingresso",0);
+    for(int i=0;i<60;i++){
+        int d=i-60;
+        box(c,X+i*STEP,METER,STEP-2,10,1,level<=d?LINE:d>=-3?ORANGE:d>=-12?GOLD:LIME);
+    }
+    if(peak>-60)box(c,X+fmin(60,60+peak)*STEP-2,METER-2,2,14,0,WHITE);
+    for(int d=-60;d<=0;d+=12){
+        snprintf(buf,sizeof buf,"%d",d);
+        label(c,X+(60+d)*STEP,METER+24,10,MUTED,buf,1);
+    }
+    if(clip)strcpy(buf,"CLIP");
+    else if(peak<=-60)strcpy(buf,"< -60 dBFS");
+    else snprintf(buf,sizeof buf,"%.1f dBFS",peak);
+    label(c,530,METER+10,12,clip?ORANGE:WHITE,buf,-1);
+}
 static int timing_color(double d,double limit) {
     return fabs(d)<=limit ? LIME : d<0 ? BLUE : ORANGE;
 }
@@ -144,8 +165,9 @@ static void paint(Panel *u,cairo_t *c) {
         else snprintf(buf,sizeof buf,"%+.1f ms",v[MEAN]);
         label(c,x,374,17,i?WHITE:LIME,buf,0);
     }
+    input_meter(c,v[LEVEL],v[PEAK],v[CLIP]>0,en);
     for(int i=0;i<8;i++){
-        int x=16+134*(i%4), y=411+65*(i/4), p=BPM+i, n=(int)v[p];
+        int x=16+134*(i%4), y=CONTROLS+65*(i/4), p=BPM+i, n=(int)v[p];
         label(c,x+63,y-5,12,MUTED,en?names_en[i]:names[i],1);
         box(c,x,y,126,40,8,u->focus==p ? 0x375667 : CARD);
         label(c,x+13,y+25,14,GREEN,"−",1);
@@ -170,7 +192,7 @@ static inline int adjust(Panel *u,int p,int step) {
     return p;
 }
 static inline int pointer_event(Panel *u,int mx,int my,int button,int large) {
-    int x=mx-16,y=my-411;
+    int x=mx-16,y=my-CONTROLS;
     if(my>=10 && my<44 && button==1) {
         if(mx>=119 && mx<194){u->en=mx>=157;u->focus=3;return 0;}
         if(mx>=431 && mx<544)return adjust(u,RUN,1);

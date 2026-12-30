@@ -3,6 +3,9 @@
 START_NAMESPACE_DISTRHO
 class Editor final : public UI {
     Panel panel = {};
+public:
+    Editor() {panel_init(&panel);}
+private:
     void onCairoDisplay(const DGL_NAMESPACE::CairoGraphicsContext& ctx) override {
         cairo_save(ctx.handle);
         cairo_scale(ctx.handle,double(getWidth())/W,double(getHeight())/H);

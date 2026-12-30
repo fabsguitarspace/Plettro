@@ -19,13 +19,15 @@ typedef struct {
 } UI;
 #ifdef PREVIEW
 int main(int argc,char **argv){
-    Panel u={.en=argc>2,.v={[RUN]=1,96,1,0,0,1,70,30,0,2,8,90,-12.4,54,2,1,59,30.4,0.65,-0.43,59,-3.6,150,25,128}};
+    Panel u={.en=argc>2,.v={[RUN]=1,96,1,0,0,1,70,30,0,2,8,90,-12.4,54,2,1,59,30.4,0.65,-0.43,59,-3.6,150,25,128,-14.2,-9.6}};
     cairo_surface_t *s=cairo_image_surface_create(CAIRO_FORMAT_RGB24,W*2,H*2);
     cairo_t *c=cairo_create(s);
     cairo_scale(c,2,2);
     if(argc>3){
         u.v[RUN]=0;
         for(int i=PHASE;i<PORTS;i++)u.v[i]=0;
+        panel_init(&u);
+        if(argc>4){u.v[LEVEL]=-1;u.v[PEAK]=.2;u.v[CLIP]=1;}
     }else{
         u.count=58;
         for(unsigned i=0;i<u.count;i++){
@@ -97,6 +99,7 @@ static LV2UI_Handle create(const LV2UI_Descriptor *desc,const char *uri,const ch
     if(!u) return NULL;
     Display *d=u->display=XOpenDisplay(NULL);
     if(!d){free(u);return NULL;}
+    panel_init(&u->panel);
     u->host=host; u->write=write; u->dirty=1;
     u->window=XCreateSimpleWindow(d,parent,0,0,W,H,0,0,BG);
     XSelectInput(d,u->window,ExposureMask|ButtonPressMask|KeyPressMask);

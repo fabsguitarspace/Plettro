@@ -3,17 +3,19 @@
 #include <algorithm>
 
 START_NAMESPACE_DISTRHO
+// Control ports after the four audio ones: nine inputs, then the results.
+static constexpr unsigned kParameters = 28;
 // Link the same processor statically. No LV2 installation or nested host is needed.
 class Plettro final : public Plugin {
     const LV2_Descriptor* const dsp = lv2_descriptor(0);
     LV2_Handle instance = nullptr;
-    float values[25] = {};
+    float values[kParameters] = {};
 
     void sampleRateChanged(double rate) override {
         if (instance) dsp->cleanup(instance);
         instance = dsp->instantiate(dsp,rate,"",nullptr);
         if (!instance) return;
-        for (unsigned i=0;i<25;i++) dsp->connect_port(instance,i+4,values+i);
+        for (unsigned i=0;i<kParameters;i++) dsp->connect_port(instance,i+4,values+i);
         activate();
     }
     void activate() override {
@@ -22,7 +24,7 @@ class Plettro final : public Plugin {
     const char* getLabel() const override { return "Plettro"; }
     const char* getMaker() const override { return "Fabrizio's Guitar Space - Guido Rizzi"; }
     const char* getLicense() const override { return "GPL-3.0-only"; }
-    uint32_t getVersion() const override { return d_version(0,3,1); }
+    uint32_t getVersion() const override { return d_version(0,3,2); }
     void initParameter(uint32_t i, Parameter& p) override {
         switch (i) {
 #include "ports.inc"
@@ -39,7 +41,7 @@ class Plettro final : public Plugin {
         if(instance) dsp->run(instance,frames);
     }
 public:
-    Plettro():Plugin(25,0,0) {
+    Plettro():Plugin(kParameters,0,0) {
         for(unsigned i=0;i<9;i++){
             Parameter p;
             initParameter(i,p);
