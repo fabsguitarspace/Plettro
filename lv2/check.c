@@ -1,0 +1,54 @@
+// Exercise the exported LV2 ABI, including in-place processing and odd buffers.
+#include <lv2/core/lv2.h>
+#include <assert.h>
+#include <dlfcn.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+static void check(const LV2_Descriptor *d,int rate,int loop){
+    const LV2_Feature *features[]={NULL};
+    LV2_Handle p=d->instantiate(d,rate,"./",features);
+    assert(p);
+    float l[257]={.25f},r[257]={-.25f};
+    float v[21]={[4]=0,200,0,loop,0,1,50,0,0};
+    for(int i=0;i<4;i++)d->connect_port(p,i,i%2?r:l);
+    for(int i=4;i<21;i++)d->connect_port(p,i,v+i);
+    d->activate(p);
+    d->run(p,0);
+    d->run(p,1);
+    assert(l[0]==.25f && r[0]==-.25f);
+    v[4]=1;
+    int beat=rate*3/10;
+    for(int j=0;j<beat*72;j+=257){
+        for(int i=0;i<257;i++){
+            int t=i+j;
+            int k=t%beat;
+            l[i]=r[i]=t>=4*beat && k<rate/20 ? .4*cos(2*M_PI*220*k/rate)*exp(-150.*k/rate):0.;
+        }
+        d->run(p,257);
+        if(!j)assert(l[0]>.4f);
+        for(int i=0;i<257;i++)assert(isfinite(l[i]) && l[i]==r[i]);
+    }
+    printf("%d Hz loop=%d phase=%.0f score=%.0f good=%.0f missed=%.0f extra=%.0f\n",
+           rate,loop,v[13],v[15],v[17],v[18],v[19]);
+    assert(v[13]==(loop?2:3) && v[15]==100 && v[17]==64 && !v[18] && !v[19]);
+    v[4]=0;
+    d->run(p,128);
+    v[4]=1; v[6]=4; v[8]=1; v[10]=0; v[11]=50;
+    memset(l,0,sizeof l);memset(r,0,sizeof r);
+    d->run(p,257);
+    assert(l[0]>.3 && v[13]==1 && v[15]==0 && v[20]==0);
+    d->cleanup(p);
+}
+int main(int argc,char **argv){
+    assert(argc==2);
+    void *lib=dlopen(argv[1],RTLD_NOW);
+    if(!lib){puts(dlerror());return 1;}
+    LV2_Descriptor_Function get=dlsym(lib,"lv2_descriptor");
+    assert(get && !get(1) && !strcmp(get(0)->URI,"urn:guido-rizzi:plettro"));
+    check(get(0),44100,0);
+    check(get(0),48000,1);
+    check(get(0),96000,0);
+    dlclose(lib);
+}

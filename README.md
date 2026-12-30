@@ -1,3 +1,5 @@
+**Ramo plugin Linux** · [Plettro LV2, VST2 e VST3 per Carla e FX-Kit](docs/plugin.md)
+
 <p align="center">
   <img src="assets/Plettro.png" alt="Logo di Plettro" width="160">
 </p>

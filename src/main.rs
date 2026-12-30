@@ -30,7 +30,7 @@ mod permission {
         Access::Ready
     }
 }
-mod picking;
+
 use audio::Session;
 
 mod ui;
@@ -39,11 +39,11 @@ use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{atomic::AtomicBool, Arc};
 
 const PATTERNS: [(M, usize); 5] = [
-    (M::Quarter, 1),
-    (M::Eighth, 2),
-    (M::Sixteenth, 4),
-    (M::Triplet, 3),
-    (M::Sextuplet, 6),
+    (M::Quarter, plettro::DIVISIONS[0]),
+    (M::Eighth, plettro::DIVISIONS[1]),
+    (M::Sixteenth, plettro::DIVISIONS[2]),
+    (M::Triplet, plettro::DIVISIONS[3]),
+    (M::Sextuplet, plettro::DIVISIONS[4]),
 ];
 struct App {
     cal: calibration::Dialog,
@@ -353,15 +353,7 @@ impl App {
                     continue;
                 }
             };
-            if t < (-0.15f64).max(-self.engine.step / 2000.) || (!continuous && t >= 64. * s.beat) {
-                continue;
-            }
-
-            let d = if continuous {
-                self.rolling.hit(&mut self.engine, t * 1000.)
-            } else {
-                self.engine.hit(t * 1000.)
-            };
+            let d = self.rolling.record(&mut self.engine, t * 1000., continuous);
             if d.is_finite() {
                 self.last = d
             }

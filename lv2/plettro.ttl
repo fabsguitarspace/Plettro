@@ -1,0 +1,90 @@
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+@prefix doap: <http://usefulinc.com/ns/doap#> .
+@prefix foaf: <http://xmlns.com/foaf/0.1/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+
+<urn:guido-rizzi:plettro> a lv2:Plugin, lv2:AnalyserPlugin ;
+    doap:name "Plettro" ;
+    doap:license <https://www.gnu.org/licenses/gpl-3.0.html> ;
+    doap:developer [ a foaf:Person ; foaf:name "Fabrizio's Guitar Space" ;
+        foaf:homepage <https://github.com/fabsguitarspace/Plettro> ] ;
+    doap:maintainer [ a foaf:Person ; foaf:name "Fabrizio's Guitar Space · LV2 Guido Rizzi" ] ;
+    rdfs:comment "Plettro di Fabrizio's Guitar Space. Porting LV2 di Guido Rizzi." ;
+    ui:ui <urn:guido-rizzi:plettro#ui> ;
+    lv2:port
+    [ a lv2:AudioPort, lv2:InputPort ; lv2:index 0 ; lv2:symbol "in_l" ; lv2:name "Ingresso L" ],
+    [ a lv2:AudioPort, lv2:InputPort ; lv2:index 1 ; lv2:symbol "in_r" ; lv2:name "Ingresso R" ],
+    [ a lv2:AudioPort, lv2:OutputPort ; lv2:index 2 ; lv2:symbol "out_l" ; lv2:name "Uscita L" ],
+    [ a lv2:AudioPort, lv2:OutputPort ; lv2:index 3 ; lv2:symbol "out_r" ; lv2:name "Uscita R" ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 4 ; lv2:symbol "run" ; lv2:name "Esercizio" ;
+      lv2:minimum 0 ; lv2:maximum 1 ;
+      lv2:default 0 ;
+      lv2:portProperty lv2:integer, lv2:toggled ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 5 ; lv2:symbol "bpm" ; lv2:name "Tempo" ;
+      lv2:minimum 40 ; lv2:maximum 200 ;
+      lv2:default 90 ;
+      lv2:portProperty lv2:integer ;
+      units:unit units:bpm ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 6 ; lv2:symbol "pattern" ; lv2:name "Suddivisione" ;
+      lv2:minimum 0 ; lv2:maximum 4 ;
+      lv2:default 1 ;
+      lv2:portProperty lv2:integer, lv2:enumeration ;
+      lv2:scalePoint [ rdfs:label "Quarti" ; rdf:value 0 ], [ rdfs:label "Ottavi" ; rdf:value 1 ], [ rdfs:label "Sedicesimi" ; rdf:value 2 ], [ rdfs:label "Terzine" ; rdf:value 3 ], [ rdfs:label "Sestine" ; rdf:value 4 ] ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 7 ; lv2:symbol "continuous" ; lv2:name "Continuo" ;
+      lv2:minimum 0 ; lv2:maximum 1 ;
+      lv2:default 0 ;
+      lv2:portProperty lv2:integer, lv2:toggled ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 8 ; lv2:symbol "gain" ; lv2:name "Segnale" ;
+      lv2:minimum 0 ; lv2:maximum 1 ;
+      lv2:default 0 ;
+      lv2:portProperty lv2:integer, lv2:enumeration ;
+      lv2:scalePoint [ rdfs:label "Pulito" ; rdf:value 0 ], [ rdfs:label "Distorto" ; rdf:value 1 ] ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 9 ; lv2:symbol "sense" ; lv2:name "Sensibilità" ;
+      lv2:minimum 0 ; lv2:maximum 2 ;
+      lv2:default 1 ;
+      lv2:portProperty lv2:integer, lv2:enumeration ;
+      lv2:scalePoint [ rdfs:label "Alta" ; rdf:value 0 ], [ rdfs:label "Media" ; rdf:value 1 ], [ rdfs:label "Bassa" ; rdf:value 2 ] ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 10 ; lv2:symbol "click" ; lv2:name "Clic" ;
+      lv2:minimum 0 ; lv2:maximum 100 ;
+      lv2:default 50 ;
+      lv2:portProperty lv2:integer ;
+      units:unit units:pc ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 11 ; lv2:symbol "guide" ; lv2:name "Guida" ;
+      lv2:minimum 0 ; lv2:maximum 100 ;
+      lv2:default 0 ;
+      lv2:portProperty lv2:integer ;
+      units:unit units:pc ],
+    [ a lv2:ControlPort, lv2:InputPort ; lv2:index 12 ; lv2:symbol "offset" ; lv2:name "Offset" ;
+      lv2:minimum -200 ; lv2:maximum 500 ;
+      lv2:default 0 ;
+      lv2:portProperty lv2:integer ;
+      units:unit units:ms ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 13 ; lv2:symbol "phase" ; lv2:name "Stato" ;
+      lv2:minimum 0 ; lv2:maximum 4 ;
+      lv2:portProperty lv2:integer, lv2:enumeration ;
+      lv2:scalePoint [ rdfs:label "Pronto" ; rdf:value 0 ], [ rdfs:label "Preconteggio" ; rdf:value 1 ], [ rdfs:label "In corso" ; rdf:value 2 ], [ rdfs:label "Concluso" ; rdf:value 3 ], [ rdfs:label "Fermo" ; rdf:value 4 ] ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 14 ; lv2:symbol "bar" ; lv2:name "Battuta" ;
+      lv2:minimum 0 ; lv2:maximum 99999 ;
+      lv2:portProperty lv2:integer ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 15 ; lv2:symbol "score" ; lv2:name "Precisione" ;
+      lv2:minimum 0 ; lv2:maximum 100 ;
+      lv2:portProperty lv2:integer ;
+      units:unit units:pc ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 16 ; lv2:symbol "delta" ; lv2:name "Scarto" ;
+      lv2:minimum -750 ; lv2:maximum 750 ;
+      units:unit units:ms ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 17 ; lv2:symbol "good" ; lv2:name "A tempo" ;
+      lv2:minimum 0 ; lv2:maximum 384 ;
+      lv2:portProperty lv2:integer ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 18 ; lv2:symbol "miss" ; lv2:name "Mancanti" ;
+      lv2:minimum 0 ; lv2:maximum 384 ;
+      lv2:portProperty lv2:integer ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 19 ; lv2:symbol "extra" ; lv2:name "Extra" ;
+      lv2:minimum 0 ; lv2:maximum 4096 ;
+      lv2:portProperty lv2:integer ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 20 ; lv2:symbol "hits" ; lv2:name "Attacchi" ;
+      lv2:minimum 0 ; lv2:maximum 16777216 ;
+      lv2:portProperty lv2:integer ] .

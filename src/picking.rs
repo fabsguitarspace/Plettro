@@ -1,4 +1,4 @@
-use plettro::Engine;
+use crate::Engine;
 use rustfft::{num_complex::Complex32, Fft, FftPlanner};
 use std::sync::Arc;
 
@@ -25,12 +25,21 @@ pub struct Picking {
     last: f64,
     retried: bool,
 }
+const THRESHOLD: [f32; 3] = [0.0006, 0.002, 0.007];
 impl Picking {
+    pub fn reset_sensitivity(&mut self, sensitivity: usize) {
+        self.reset_gap();
+        self.sensitivity = sensitivity;
+        match &mut self.source {
+            Candidate::Clean(e) => e.threshold = THRESHOLD[sensitivity],
+            Candidate::Gain(s) => s.sense = sensitivity,
+        }
+    }
     pub fn new(rate: u32, gain: bool, sensitivity: usize) -> Self {
         let source = if gain {
             Candidate::Gain(Box::new(Spectrum::new(rate, sensitivity)))
         } else {
-            Candidate::Clean(Engine::new(90., 1, [0.0006, 0.002, 0.007][sensitivity]))
+            Candidate::Clean(Engine::new(90., 1, THRESHOLD[sensitivity]))
         };
         Self {
             source,
