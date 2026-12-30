@@ -52,16 +52,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-latest, arch: arm64}
+          - {os: macos-15, arch: arm64}
           - {os: macos-26-intel, arch: x86_64}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
       - run: |
-          for tool in meson ninja pkg-config; do command -v $tool >/dev/null || brew install $tool; done
           python3 -m venv "$RUNNER_TEMP/py"
-          "$RUNNER_TEMP/py/bin/pip" -q install rdflib
+          "$RUNNER_TEMP/py/bin/pip" -q install rdflib meson ninja pkgconf
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: packaging/plugins-desktop.sh macos
