@@ -1,5 +1,3 @@
-**Ramo plugin Linux** · [Plettro LV2, VST2 e VST3 per Carla e FX-Kit](docs/plugin.md)
-
 <p align="center">
   <img src="assets/Plettro.png" alt="Logo di Plettro" width="160">
 </p>
@@ -89,6 +87,8 @@ tar -xzf Plettro-Linux-x64.tar.gz
 ```
 
 In modalità ALSA, Plettro usa le sorgenti disponibili tramite ALSA e permette di scegliere l’uscita audio.
+
+Plettro esiste anche come [plugin LV2, VST2 e VST3](docs/plugin.md), da usare in Carla e negli altri host.
 
 ### macOS
 

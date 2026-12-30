@@ -27,14 +27,6 @@ pub struct Picking {
 }
 const THRESHOLD: [f32; 3] = [0.0006, 0.002, 0.007];
 impl Picking {
-    pub fn reset_sensitivity(&mut self, sensitivity: usize) {
-        self.reset_gap();
-        self.sensitivity = sensitivity;
-        match &mut self.source {
-            Candidate::Clean(e) => e.threshold = THRESHOLD[sensitivity],
-            Candidate::Gain(s) => s.sense = sensitivity,
-        }
-    }
     pub fn new(rate: u32, gain: bool, sensitivity: usize) -> Self {
         let source = if gain {
             Candidate::Gain(Box::new(Spectrum::new(rate, sensitivity)))
