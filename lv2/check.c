@@ -11,9 +11,9 @@ static void check(const LV2_Descriptor *d,int rate,int loop){
     LV2_Handle p=d->instantiate(d,rate,"./",features);
     assert(p);
     float l[257]={.25f},r[257]={-.25f};
-    float v[21]={[4]=0,200,0,loop,0,1,50,0,0};
+    float v[29]={[4]=0,200,0,loop,0,1,50,0,0};
     for(int i=0;i<4;i++)d->connect_port(p,i,i%2?r:l);
-    for(int i=4;i<21;i++)d->connect_port(p,i,v+i);
+    for(int i=4;i<29;i++)d->connect_port(p,i,v+i);
     d->activate(p);
     d->run(p,0);
     d->run(p,1);
@@ -33,6 +33,7 @@ static void check(const LV2_Descriptor *d,int rate,int loop){
     printf("%d Hz loop=%d phase=%.0f score=%.0f good=%.0f missed=%.0f extra=%.0f\n",
            rate,loop,v[13],v[15],v[17],v[18],v[19]);
     assert(v[13]==(loop?2:3) && v[15]==100 && v[17]==64 && !v[18] && !v[19]);
+    assert(v[24]==64 && fabs(v[25])<25 && v[26]==150 && v[27]==25 && v[28]==64);
     v[4]=0;
     d->run(p,128);
     v[4]=1; v[6]=4; v[8]=1; v[10]=0; v[11]=50;

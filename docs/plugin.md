@@ -1,12 +1,13 @@
 # Plettro per Carla e FX-Kit
 
-Plettro di Fabrizio's Guitar Space, versione 0.3.0. Porting LV2, VST2 e VST3 di Guido Rizzi.
+Plettro di Fabrizio's Guitar Space, versione 0.3.0. Porting 0.3.1 LV2, VST2 e VST3 di Guido Rizzi.
 
 Installa il pacchetto plettro-plugins per Linux amd64 e aggiorna la scansione dei plugin. In FX-Kit seleziona Carla in **Elaborazione ingresso**, aggiungi una sola versione di Plettro e scegli **Apri GUI**. Consigliamo LV2 per avere i parametri nelle unità originali. I VST sono autonomi e usano lo stesso motore. Il selettore IT/EN cambia la lingua della finestra corrente. Le etichette nel pannello generico dell’host restano quelle del formato.
 
 - **Avvia** dà quattro battiti di attacco. Suona per 16 battute in 4/4 oppure scegli Continua per il punteggio mobile sulle ultime 16 battute. Dopo la conclusione premi Fine e poi Avvia per ripetere.
 - Il segnale stereo passa invariato. Il rilevatore ascolta la media dei canali prima di sommare il clic e la guida. Lascia margine per la somma. A esercizio fermo la chitarra continua a suonare.
 - Regola Clic e Guida anche durante la prova. Gli altri parametri di esercizio riavviano il conteggio. Usa + e − oppure la rotella. Maiusc varia di 10 i valori numerici. Un offset positivo sottrae la latenza misurata dallo scarto.
+- I due oscillatori seguono il tempo audio anche con i volumi del clic e della guida a zero. Il grafico mostra gli attacchi ricevuti a finestra aperta. Alla riapertura restano disponibili i risultati calcolati dal motore, ma non i punti precedenti.
 - Lo scarto negativo indica anticipo, quello positivo ritardo. Il punteggio considera le posizioni già valutabili, incluse le mancate e le extra. Ferma conserva i dati.
 - Carla gestisce bypass, attivazione e OSC. Per LV2 il parametro Esercizio ha simbolo `run` e indice Carla 0. Valore 1 per avviare, 0 per fermare. Dopo una prova finita invia 0 prima di 1. Il plugin non apre porte di rete. Il bypass può lasciare la prova in corso.
 - La finestra nativa richiede X11 o XWayland. In assenza della finestra usa i parametri del rack. Non sono inclusi accordatore, calibrazione automatica o gestione delle schede.

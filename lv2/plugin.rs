@@ -68,7 +68,7 @@ unsafe extern "C" fn activate(h: Handle) {
 }
 unsafe extern "C" fn run(h: Handle, n: u32) {
     let p = &mut *h.cast::<Plugin>();
-    if p.ports.iter().any(|x| x.is_null()) {
+    if p.ports[..21].iter().any(|x| x.is_null()) {
         return;
     }
     let param = |i: usize, lo: i32, hi: i32| ((*p.ports[i]).round() as i32).clamp(lo, hi);
@@ -104,13 +104,21 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
         *p.ports[2].add(i) = l + cue;
         *p.ports[3].add(i) = r + cue;
     }
+    if !p.started && p.results[0] == 0. {
+        p.engine.step = 60000. / settings[0] as f64 / DIVISIONS[settings[1] as usize] as f64;
+    }
+    p.results[13] = p.engine.display_range() as f32;
+    p.results[14] = p.engine.limit() as f32;
+    p.results[15] = p.engine.notes.len() as f32;
     for (out, value) in p.ports[13..].iter().zip(p.results) {
-        **out = value;
+        if !out.is_null() {
+            **out = value;
+        }
     }
 }
 
 struct Plugin {
-    ports: [*mut f32; 21],
+    ports: [*mut f32; 29],
     rate: f64,
     detectors: [picking::Picking; 2],
     engine: Engine,
@@ -122,7 +130,7 @@ struct Plugin {
     started: bool,
     finished: bool,
     settings: [i32; 6],
-    results: [f32; 8],
+    results: [f32; 16],
 }
 // At 40 BPM a window spans 96 s. Picking guarantees >=28 ms between hits.
 // Include room for lookahead, offset and a partial analysis block.
@@ -133,7 +141,7 @@ impl Plugin {
         let mut window = Rolling::default();
         window.prepare(&mut engine, MAX_ATTACKS);
         Self {
-            ports: [null_mut(); 21],
+            ports: [null_mut(); 29],
             rate,
             detectors: [false, true].map(|gain| picking::Picking::new(rate as u32, gain, 1)),
             engine,
@@ -145,7 +153,7 @@ impl Plugin {
             started: false,
             finished: false,
             settings: [0; 6],
-            results: [0.; 8],
+            results: [0.; 16],
         }
     }
     fn start(&mut self, settings: [i32; 6]) {
@@ -154,7 +162,8 @@ impl Plugin {
         let div = DIVISIONS[pattern as usize];
         self.beat = 60. / bpm as f64;
         self.frame = 0;
-        self.results = [1., 0., 0., 0., 0., 0., 0., 0.];
+        self.results.fill(0.);
+        self.results[0] = 1.;
         self.finished = false;
         self.detectors[gain as usize].reset_sensitivity(sense as usize);
         self.engine.reset_grid(bpm as f64, div);
@@ -210,9 +219,25 @@ impl Plugin {
                 Rolling::closed_targets(ms, self.engine.step).min(self.engine.notes.len())
             };
             if closed > 0 {
-                let [score, good, miss, extra, _] = self.engine.result_until(closed);
+                let [score, good, miss, extra, mean] = self.engine.result_until(closed);
                 self.results[2] = score as f32;
+                self.results[11] = self.engine.eligible_until(closed) as f32;
+                self.results[12] = if mean.is_finite() { mean as f32 } else { 0. };
                 self.results[4..7].copy_from_slice(&[good as f32, miss as f32, extra as f32]);
+            }
+            // Drive both visual cursors from the audio clock, including count-in.
+            let beat = elapsed / self.beat;
+            self.results[8] = if looping {
+                beat.min(399996.)
+            } else {
+                beat.min(64.)
+            } as f32;
+            for (i, n) in [1, DIVISIONS[self.settings[1] as usize]]
+                .into_iter()
+                .enumerate()
+            {
+                let reach = (self.beat / n as f64 / 0.55).clamp(0.18, 1.).sqrt();
+                self.results[9 + i] = swing(beat, n) * reach as f32;
             }
             self.finished = end;
         }

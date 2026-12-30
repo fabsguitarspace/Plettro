@@ -4,12 +4,15 @@
 #include <stdio.h>
 #include <string.h>
 enum { RUN=4, BPM, DIV, LOOP, GAIN, SENSE, CLICK, GUIDE, OFFSET,
-       PHASE, BAR, SCORE, DELTA, GOOD, MISS, EXTRA, HITS, PORTS };
-enum { W=560, H=336, WHITE=0xf5f6fa, MUTED=0xabb6c9, GREEN=0x65e3b2,
-       GOLD=0xffc073, BG=0x101722, CARD=0x1b2535 };
+       PHASE, BAR, SCORE, DELTA, GOOD, MISS, EXTRA, HITS, POSITION, CURSOR, GUIDE_CURSOR, ELIGIBLE, MEAN, RANGE, LIMIT, TARGETS, PORTS };
+enum { W=560, H=536, WHITE=0xf5f6fa, MUTED=0xabb6c9, GREEN=0x65e3b2,
+       GOLD=0xffc073, BG=0x101722, CARD=0x1b2535, FACE=0x1e2327,
+       DARK=0x101417, LIME=0xcbfa71, BLUE=0x71c4ff, ORANGE=0xff9b6b, LINE=0x495056 };
 typedef struct {
     float v[PORTS];
-    int focus, en;
+    int focus, en, last_hits;
+    unsigned count;
+    struct { double beat,delta; } points[512];
 } Panel;
 static const char *names_en[]={"Tempo","Subdivision","Duration","Signal","Sensitivity","Click","Guide","Offset"};
 static const char *names[] = {"Tempo", "Suddivisione", "Durata", "Segnale",
@@ -39,10 +42,13 @@ static void label(cairo_t *c,int x,int y,int size,int rgb,const char *s,int cent
     cairo_text_extents_t e;
     cairo_text_extents(c,s,&e);
     color(c,rgb);
-    cairo_move_to(c,center ? x-e.x_advance/2 : x,y);
+    cairo_move_to(c,center<0 ? x-e.x_advance : center ? x-e.x_advance/2 : x,y);
     cairo_show_text(c,s);
 }
 static int bounded(int v,int lo,int hi) {return v<lo ? lo : v>hi ? hi : v;}
+static int timing_color(double d,double limit) {
+    return fabs(d)<=limit ? LIME : d<0 ? BLUE : ORANGE;
+}
 static void paint(Panel *u,cairo_t *c) {
     const float *v=u->v;
     const int en=u->en;
@@ -56,34 +62,90 @@ static void paint(Panel *u,cairo_t *c) {
     label(c,174,32,14,en?BG:MUTED,"EN",1);
     const char *state[]={en?"Ready":"Pronto",en?"Count-in":"Preconteggio","",en?"Finished":"Concluso",en?"Stopped":"Fermo"};
     int phase=bounded((int)v[PHASE],0,4);
-    if(phase==2) snprintf(buf,sizeof buf,en?"Bar %.0f%s":"Battuta %.0f%s",v[BAR],v[LOOP]?"":" / 16");
-    else snprintf(buf,sizeof buf,"%s",state[phase]);
-    label(c,312,32,14,GREEN,buf,1);
+
+    label(c,312,32,14,LIME,phase==2?(en?"Playing":"In corso"):state[phase],1);
     int stop=v[RUN] && phase!=3;
     int bg=stop ? GOLD : GREEN;
     box(c,431,10,113,34,8,u->focus==RUN ? WHITE : bg);
     label(c,487,32,14,BG,stop?(en?"Stop":"Ferma"):v[RUN]?(en?"Done":"Fine"):(en?"Start":"Avvia"),1);
-    box(c,16,54,528,133,12,CARD);
-    label(c,34,78,12,MUTED,en?"ACCURACY":"PRECISIONE",0);
-    snprintf(buf,sizeof buf,"%.0f%%",v[SCORE]);
-    label(c,32,121,36,GREEN,buf,0);
-    label(c,346,77,12,MUTED,en?"EARLY                              LATE":"ANTICIPO                         RITARDO",1);
-    double d=v[DELTA];
-    box(c,182,96,328,4,2,0x40516a);
-    box(c,345,88,2,20,1,WHITE);
-    if(v[HITS]>0) {
-        box(c,340+bounded((int)round(d*2),-164,164),92,12,12,6,GOLD);
-        snprintf(buf,sizeof buf,"%+.1f ms",d);
-    } else strcpy(buf,"—");
-    label(c,346,127,16,WHITE,buf,1);
-    box(c,32,138,496,1,0,0x354258);
-    const char *keys[]={en?"On time":"A tempo",en?"Missed":"Mancanti","Extra"};
-    for(int i=0;i<3;i++){
-        snprintf(buf,sizeof buf,"%s   %.0f",keys[i],v[GOOD+i]);
-        label(c,104+176*i,169,14,WHITE,buf,1);
+    // Keep the control strip independent of the display area.
+    box(c,16,54,528,333,12,FACE);
+    int playing=phase==1 || phase==2;
+    double beat=v[POSITION];
+    int hits=(int)v[HITS],eligible=(int)v[ELIGIBLE];
+    snprintf(buf,sizeof buf,en?"Bar %.0f%s":"Battuta %.0f%s",v[BAR],v[LOOP]?"":" / 16");
+    label(c,30,75,13,MUTED,buf,0);
+    for(int i=0;i<4;i++)
+        box(c,30+i*127,84,119,4,2,playing && (int)floor(beat+4)%4==i?LIME:LINE);
+    label(c,530,75,12,MUTED,en?"Visual oscillators":"Oscillatori visivi",-1);
+    box(c,30,96,500,60,8,DARK);
+    for(int i=0;i<2;i++){
+        int y=112+i*28,tint=i?BLUE:LIME;
+        label(c,40,y+4,12,tint,i?(en?"Attack guide":"Attacco guida"):(en?"Click":"Clic"),0);
+        snprintf(buf,sizeof buf,"%.0f BPM",v[BPM]);
+        label(c,482,y+4,12,MUTED,i?(en?division_en:division)[bounded((int)v[DIV],0,4)]:buf,1);
+        box(c,138,y-1,284,2,0,LINE);
+        for(int sign=-1;sign<=1;sign+=2)
+            box(c,279+sign*142,y-4,2,8,0,LINE);
+        color(c,tint);
+        cairo_set_line_width(c,1);
+        cairo_arc(c,280,y,9,0,2*M_PI);
+        cairo_stroke(c);
+        if(playing)box(c,275+142*v[CURSOR+i],y-5,10,10,5,tint);
+    }
+    box(c,280,99,1,54,0,WHITE);
+    double d=v[DELTA],range=v[RANGE]>0?v[RANGE]:150,limit=v[LIMIT]>0?v[LIMIT]:25;
+    if(hits) snprintf(buf,sizeof buf,"%+.1f ms",d); else strcpy(buf,"— ms");
+    label(c,280,184,25,WHITE,buf,1);
+    label(c,280,201,12,MUTED,en?"Play when the blue dot crosses the center":"Suona quando il punto azzurro attraversa il centro",1);
+    double half=250*limit/range;
+    box(c,280-half,209,half*2,32,4,0x30392f);
+    for(int i=-10;i<=10;i++){
+        int h=i%5?6:12;
+        box(c,280+i*25,225-h,1,2*h,0,i?LINE:LIME);
+    }
+    if(hits)box(c,276+bounded((int)round(250*d/range),-250,250),211,8,28,4,timing_color(d,limit));
+    snprintf(buf,sizeof buf,en?"Early  −%.0f ms":"In anticipo  −%.0f ms",range);
+    label(c,30,256,12,BLUE,buf,0);
+    snprintf(buf,sizeof buf,"±%.1f ms",limit);
+    label(c,280,256,12,LIME,buf,1);
+    snprintf(buf,sizeof buf,en?"+%.0f ms  Late":"+%.0f ms  In ritardo",range);
+    label(c,530,256,12,ORANGE,buf,-1);
+    label(c,30,277,13,WHITE,en?"Trend":"Andamento",0);
+    snprintf(buf,sizeof buf,en?"Attacks  %d":"Attacchi  %d",hits);
+    label(c,125,277,12,MUTED,buf,0);
+    label(c,530,277,11,MUTED,en?"Late above  /  Early below":"Ritardo sopra  /  Anticipo sotto",-1);
+    box(c,30,284,500,50,6,DARK);
+    box(c,30,309-22*limit/range,500,44*limit/range,0,0x242b24);
+    for(int i=1;i<16;i++)box(c,30+floor(i*31.25),284,1,50,0,0x343b40);
+    box(c,30,309,500,1,0,LINE);
+    // Keep the last sixteen bars of events received while the editor is open.
+    if(!hits || hits<u->last_hits)u->count=0;
+    if(hits && hits!=u->last_hits && (u->last_hits || hits==1 || playing)){
+        int j=u->count++%512;
+        u->points[j].beat=fmax(0,beat);
+        u->points[j].delta=d;
+    }
+    u->last_hits=hits;
+    double end=fmax(64,beat);
+    for(unsigned i=0;i<u->count && i<512;i++){
+        double x=u->points[i].beat+64-end,dy=u->points[i].delta;
+        if(x>=0 && x<=64)box(c,28+x*500/64,307-bounded((int)round(dy*22/range),-22,22),4,4,2,timing_color(dy,limit));
+    }
+    if(phase==2)box(c,30+(beat+64-end)*500/64,284,1,50,0,WHITE);
+    const char *keys[]={en?"Attack accuracy":"Precisione attacchi",en?"On time":"A tempo",en?"Missed / extra":"Mancanti / extra",en?"Mean offset":"Scarto medio"};
+    for(int i=0;i<4;i++){
+        int x=30+127*i;
+        label(c,x,350,12,MUTED,keys[i],0);
+        if(!eligible || (i==3 && v[MISS]>=eligible)) strcpy(buf,"—");
+        else if(i==0)snprintf(buf,sizeof buf,"%.0f%%",v[SCORE]);
+        else if(i==1)snprintf(buf,sizeof buf,"%.0f / %d",v[GOOD],eligible);
+        else if(i==2)snprintf(buf,sizeof buf,"%.0f / %.0f",v[MISS],v[EXTRA]);
+        else snprintf(buf,sizeof buf,"%+.1f ms",v[MEAN]);
+        label(c,x,374,17,i?WHITE:LIME,buf,0);
     }
     for(int i=0;i<8;i++){
-        int x=16+134*(i%4), y=211+65*(i/4), p=BPM+i, n=(int)v[p];
+        int x=16+134*(i%4), y=411+65*(i/4), p=BPM+i, n=(int)v[p];
         label(c,x+63,y-5,12,MUTED,en?names_en[i]:names[i],1);
         box(c,x,y,126,40,8,u->focus==p ? 0x375667 : CARD);
         label(c,x+13,y+25,14,GREEN,"−",1);
@@ -108,7 +170,7 @@ static inline int adjust(Panel *u,int p,int step) {
     return p;
 }
 static inline int pointer_event(Panel *u,int mx,int my,int button,int large) {
-    int x=mx-16,y=my-211;
+    int x=mx-16,y=my-411;
     if(my>=10 && my<44 && button==1) {
         if(mx>=119 && mx<194){u->en=mx>=157;u->focus=3;return 0;}
         if(mx>=431 && mx<544)return adjust(u,RUN,1);

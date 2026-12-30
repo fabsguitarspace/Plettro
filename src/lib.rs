@@ -1,3 +1,6 @@
+pub fn swing(beat: f64, division: usize) -> f32 {
+    ((beat * division as f64).rem_euclid(2.) * std::f64::consts::PI).sin() as f32
+}
 pub const DIVISIONS: [usize; 5] = [1, 2, 4, 3, 6];
 pub mod metronome;
 pub mod picking;
@@ -42,6 +45,9 @@ impl Engine {
         self.gaps.clear();
         self.attacks.clear();
         self.extra = 0;
+    }
+    pub fn display_range(&self) -> f64 {
+        (self.step / 2.).min(150.)
     }
     pub fn limit(&self) -> f64 {
         25.0_f64.min(self.step * 0.2)

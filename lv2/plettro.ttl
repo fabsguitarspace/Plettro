@@ -87,4 +87,20 @@
       lv2:portProperty lv2:integer ],
     [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 20 ; lv2:symbol "hits" ; lv2:name "Attacchi" ;
       lv2:minimum 0 ; lv2:maximum 16777216 ;
-      lv2:portProperty lv2:integer ] .
+      lv2:portProperty lv2:integer ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 21 ; lv2:symbol "beat_position" ; lv2:name "Beat position" ;
+      lv2:minimum -4 ; lv2:maximum 399996 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 22 ; lv2:symbol "click_cursor" ; lv2:name "Click cursor" ;
+      lv2:minimum -1 ; lv2:maximum 1 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 23 ; lv2:symbol "guide_cursor" ; lv2:name "Guide cursor" ;
+      lv2:minimum -1 ; lv2:maximum 1 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 24 ; lv2:symbol "eligible" ; lv2:name "Eligible" ;
+      lv2:minimum 0 ; lv2:maximum 384 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 25 ; lv2:symbol "mean_ms" ; lv2:name "Mean ms" ;
+      lv2:minimum -150 ; lv2:maximum 150 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 26 ; lv2:symbol "range_ms" ; lv2:name "Range ms" ;
+      lv2:minimum 0 ; lv2:maximum 150 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 27 ; lv2:symbol "limit_ms" ; lv2:name "Limit ms" ;
+      lv2:minimum 0 ; lv2:maximum 25 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ],
+    [ a lv2:ControlPort, lv2:OutputPort ; lv2:index 28 ; lv2:symbol "targets" ; lv2:name "Targets" ;
+      lv2:minimum 0 ; lv2:maximum 384 ; lv2:portProperty lv2:connectionOptional, lv2:notOnGUI ] .

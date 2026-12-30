@@ -7,13 +7,13 @@ START_NAMESPACE_DISTRHO
 class Plettro final : public Plugin {
     const LV2_Descriptor* const dsp = lv2_descriptor(0);
     LV2_Handle instance = nullptr;
-    float values[17] = {};
+    float values[25] = {};
 
     void sampleRateChanged(double rate) override {
         if (instance) dsp->cleanup(instance);
         instance = dsp->instantiate(dsp,rate,"",nullptr);
         if (!instance) return;
-        for (unsigned i=0;i<17;i++) dsp->connect_port(instance,i+4,values+i);
+        for (unsigned i=0;i<25;i++) dsp->connect_port(instance,i+4,values+i);
         activate();
     }
     void activate() override {
@@ -22,7 +22,7 @@ class Plettro final : public Plugin {
     const char* getLabel() const override { return "Plettro"; }
     const char* getMaker() const override { return "Fabrizio's Guitar Space - Guido Rizzi"; }
     const char* getLicense() const override { return "GPL-3.0-only"; }
-    uint32_t getVersion() const override { return d_version(0,3,0); }
+    uint32_t getVersion() const override { return d_version(0,3,1); }
     void initParameter(uint32_t i, Parameter& p) override {
         switch (i) {
 #include "ports.inc"
@@ -39,7 +39,7 @@ class Plettro final : public Plugin {
         if(instance) dsp->run(instance,frames);
     }
 public:
-    Plettro():Plugin(17,0,0) {
+    Plettro():Plugin(25,0,0) {
         for(unsigned i=0;i<9;i++){
             Parameter p;
             initParameter(i,p);
