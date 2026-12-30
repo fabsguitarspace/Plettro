@@ -68,6 +68,7 @@ unsafe extern "C" fn activate(h: Handle) {
     p.started = false;
     p.results.fill(0.);
     p.meter = Default::default();
+    p.source = Default::default();
     p.heard = 0.;
 }
 unsafe extern "C" fn run(h: Handle, n: u32) {
@@ -89,6 +90,12 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
     p.metro
         .guide_volume
         .store(param(11, 0, 100) as u32, Relaxed);
+    // What Plettro hears, never what it plays: the output keeps the original signal.
+    let db = if p.ports[INPUT_GAIN].is_null() {
+        0
+    } else {
+        param(INPUT_GAIN, -30, 30)
+    };
     if start && (!p.started || settings != p.settings) {
         p.start(settings);
     }
@@ -96,15 +103,25 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
         p.results[0] = 4.;
     }
     p.started = start;
-    let mut amp = 0f32;
+    let target = 10f32.powf(db as f32 / 20.);
+    let glide = 1. - (-1. / (0.02 * p.rate as f32)).exp();
+    let (mut amp, mut source) = (0f32, 0f32);
     for i in 0..n as usize {
         // Hosts can alias input and output buffers. Read both before writing.
         let l = *p.ports[0].add(i);
         let r = *p.ports[1].add(i);
         // The louder channel, before click and guide. max() ignores NaN.
-        amp = amp.max(l.abs()).max(r.abs());
+        // A short glide keeps a turn of the knob from sounding like an attack.
+        p.gain = if (target - p.gain).abs() < 1e-4 * target {
+            target
+        } else {
+            p.gain + (target - p.gain) * glide
+        };
+        let loud = l.abs().max(r.abs());
+        source = source.max(loud);
+        amp = amp.max(loud * p.gain);
         let cue = if start && !p.finished {
-            p.sample((l + r) * 0.5)
+            p.sample((l + r) * 0.5 * p.gain)
         } else {
             0.
         };
@@ -121,8 +138,11 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
     if n > 0 {
         p.heard += n as f64 / p.rate;
         p.meter.update(amp, p.heard);
+        p.source.update(source, p.heard);
     }
-    let (level, peak, clip) = p.meter.values();
+    let (level, peak, _) = p.meter.values();
+    // Clipping belongs to the signal received: the gain cannot cause or cure it.
+    let clip = p.source.values().2;
     let input = [
         level.clamp(-60., 12.),
         peak.clamp(-60., 12.),
@@ -135,7 +155,8 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
     }
 }
 
-const PORTS: usize = 32;
+const PORTS: usize = 33;
+const INPUT_GAIN: usize = 32;
 struct Plugin {
     ports: [*mut f32; PORTS],
     rate: f64,
@@ -151,6 +172,8 @@ struct Plugin {
     settings: [i32; 6],
     results: [f32; 16],
     meter: meter::Meter,
+    source: meter::Meter,
+    gain: f32,
     /// Seconds of audio received, the clock of the meter.
     heard: f64,
 }
@@ -177,6 +200,8 @@ impl Plugin {
             settings: [0; 6],
             results: [0.; 16],
             meter: Default::default(),
+            source: Default::default(),
+            gain: 1.,
             heard: 0.,
         }
     }

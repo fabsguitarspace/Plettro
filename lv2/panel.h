@@ -5,13 +5,17 @@
 #include <string.h>
 enum { RUN=4, BPM, DIV, LOOP, GAIN, SENSE, CLICK, GUIDE, OFFSET,
        PHASE, BAR, SCORE, DELTA, GOOD, MISS, EXTRA, HITS, POSITION, CURSOR, GUIDE_CURSOR, ELIGIBLE, MEAN, RANGE, LIMIT, TARGETS,
-       LEVEL, PEAK, CLIP, PORTS };
-enum { W=560, H=572, METER=397, CONTROLS=447, WHITE=0xf5f6fa, MUTED=0xabb6c9, GREEN=0x65e3b2,
+       LEVEL, PEAK, CLIP, TRIM, PORTS };
+enum { W=560, H=572, METER=397, CONTROLS=447,
+       KNOB_X=38, KNOB_Y=411, KNOB_R=14, WHITE=0xf5f6fa, MUTED=0xabb6c9, GREEN=0x65e3b2,
        GOLD=0xffc073, BG=0x101722, CARD=0x1b2535, FACE=0x1e2327,
        DARK=0x101417, LIME=0xcbfa71, BLUE=0x71c4ff, ORANGE=0xff9b6b, LINE=0x495056 };
 typedef struct {
     float v[PORTS];
     int focus, en, last_hits;
+    // Knob drag: start height and value, time of the last press in ms.
+    int drag, drag_y, drag_value;
+    unsigned now, pressed;
     unsigned count;
     struct { double beat,delta; } points[512];
 } Panel;
@@ -22,6 +26,8 @@ static const char *division_en[]={"Quarter","Eighth","16th","Triplets","Sextuple
 static const char *division[] = {"Quarti","Ottavi","Sedicesimi","Terzine","Sestine"};
 static const int lower[] = {0,40,0,0,0,0,0,0,-200};
 static const int upper[] = {1,200,4,1,1,2,100,100,500};
+static inline int low(int p) {return p==TRIM ? -30 : lower[p-RUN];}
+static inline int high(int p) {return p==TRIM ? 30 : upper[p-RUN];}
 
 static void color(cairo_t *c, int rgb) {
     cairo_set_source_rgb(c,(rgb>>16)/255.,((rgb>>8)&255)/255.,(rgb&255)/255.);
@@ -49,10 +55,28 @@ static void label(cairo_t *c,int x,int y,int size,int rgb,const char *s,int cent
 static int bounded(int v,int lo,int hi) {return v<lo ? lo : v>hi ? hi : v;}
 // Until the host sends the first values the input is silent, not at 0 dBFS.
 static inline void panel_init(Panel *u) {u->v[LEVEL]=u->v[PEAK]=-60;}
-static void input_meter(cairo_t *c,double level,double peak,int clip,int en) {
-    enum { X=92, STEP=6 };
+static void input_meter(cairo_t *c,int gain,double level,double peak,int clip,int focus,int en) {
+    enum { X=128, STEP=5 };
     char buf[32];
-    label(c,30,METER+10,12,MUTED,en?"Input":"Ingresso",0);
+    double zero=-M_PI_2,angle=zero+gain*.75*M_PI/30;
+    box(c,KNOB_X-KNOB_R,KNOB_Y-KNOB_R,2*KNOB_R,2*KNOB_R,KNOB_R,focus?0x375667:CARD);
+    cairo_set_line_width(c,3);
+    color(c,LINE);
+    cairo_new_sub_path(c);
+    cairo_arc(c,KNOB_X,KNOB_Y,KNOB_R,zero-.75*M_PI,zero+.75*M_PI);
+    cairo_stroke(c);
+    color(c,GREEN);
+    cairo_new_sub_path(c);
+    cairo_arc(c,KNOB_X,KNOB_Y,KNOB_R,fmin(zero,angle),fmax(zero,angle));
+    cairo_stroke(c);
+    color(c,WHITE);
+    cairo_set_line_width(c,2);
+    cairo_move_to(c,KNOB_X+4*cos(angle),KNOB_Y+4*sin(angle));
+    cairo_line_to(c,KNOB_X+10*cos(angle),KNOB_Y+10*sin(angle));
+    cairo_stroke(c);
+    label(c,60,METER+10,12,MUTED,en?"Input":"Ingresso",0);
+    snprintf(buf,sizeof buf,gain?"%+d dB":"%d dB",gain);
+    label(c,60,METER+26,12,WHITE,buf,0);
     for(int i=0;i<60;i++){
         int d=i-60;
         box(c,X+i*STEP,METER,STEP-2,10,1,level<=d?LINE:d>=-3?ORANGE:d>=-12?GOLD:LIME);
@@ -165,7 +189,7 @@ static void paint(Panel *u,cairo_t *c) {
         else snprintf(buf,sizeof buf,"%+.1f ms",v[MEAN]);
         label(c,x,374,17,i?WHITE:LIME,buf,0);
     }
-    input_meter(c,v[LEVEL],v[PEAK],v[CLIP]>0,en);
+    input_meter(c,bounded((int)v[TRIM],low(TRIM),high(TRIM)),v[LEVEL],v[PEAK],v[CLIP]>0,u->focus==TRIM,en);
     for(int i=0;i<8;i++){
         int x=16+134*(i%4), y=CONTROLS+65*(i/4), p=BPM+i, n=(int)v[p];
         label(c,x+63,y-5,12,MUTED,en?names_en[i]:names[i],1);
@@ -186,10 +210,23 @@ static void paint(Panel *u,cairo_t *c) {
 static inline int adjust(Panel *u,int p,int step) {
     u->focus=p;
     if(p==3){u->en=!u->en;return 0;}
-    int value=bounded((int)u->v[p]+step,lower[p-RUN],upper[p-RUN]);
+    int value=bounded((int)u->v[p]+step,low(p),high(p));
     if(p==RUN || p==LOOP || p==GAIN) value=!u->v[p];
     u->v[p]=(float)value;
     return p;
+}
+// Keyboard order: language, exercise, the eight controls, the input knob.
+static inline int next_focus(int p,int back) {
+    int i=((p==TRIM ? 10 : p-3)+(back?10:1))%11;
+    return i==10 ? TRIM : 3+i;
+}
+// Vertical drag, three pixels per dB. Returns the changed port or -1.
+static inline int pointer_drag(Panel *u,int my) {
+    if(!u->drag)return -1;
+    int value=bounded(u->drag_value+(u->drag_y-my)/3,low(TRIM),high(TRIM));
+    if(value==(int)u->v[TRIM])return -1;
+    u->v[TRIM]=(float)value;
+    return TRIM;
 }
 static inline int pointer_event(Panel *u,int mx,int my,int button,int large) {
     int x=mx-16,y=my-CONTROLS;
@@ -197,8 +234,18 @@ static inline int pointer_event(Panel *u,int mx,int my,int button,int large) {
         if(mx>=119 && mx<194){u->en=mx>=157;u->focus=3;return 0;}
         if(mx>=431 && mx<544)return adjust(u,RUN,1);
     }
+    if(mx>=16 && mx<120 && my>=390 && my<432) {
+        if(button!=1)return adjust(u,TRIM,(button==4?1:button==5?-1:0)*(large?10:1));
+        int twice=u->pressed && u->now-u->pressed<400;
+        u->pressed=twice?0:u->now;
+        u->focus=TRIM;
+        u->drag=!twice;
+        u->drag_y=my;
+        u->drag_value=(int)u->v[TRIM];
+        return twice ? adjust(u,TRIM,-u->drag_value) : 0;
+    }
     if(x<0 || x>=528 || x%134>=126 || y<0 || y>=130 || y%65>=40)return -1;
     int p=BPM+y/65*4+x/134;
     int sign=button==4?1:button==5?-1:x%134<63?-1:1;
-    return adjust(u,p,sign*(large && upper[p-RUN]>10?10:1));
+    return adjust(u,p,sign*(large && high(p)>10?10:1));
 }

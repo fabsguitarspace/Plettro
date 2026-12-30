@@ -3,8 +3,7 @@
 #include <algorithm>
 
 START_NAMESPACE_DISTRHO
-// Control ports after the four audio ones: nine inputs, then the results.
-static constexpr unsigned kParameters = 28;
+#include "portmap.inc"
 // Link the same processor statically. No LV2 installation or nested host is needed.
 class Plettro final : public Plugin {
     const LV2_Descriptor* const dsp = lv2_descriptor(0);
@@ -15,7 +14,7 @@ class Plettro final : public Plugin {
         if (instance) dsp->cleanup(instance);
         instance = dsp->instantiate(dsp,rate,"",nullptr);
         if (!instance) return;
-        for (unsigned i=0;i<kParameters;i++) dsp->connect_port(instance,i+4,values+i);
+        for (unsigned i=0;i<kParameters;i++) dsp->connect_port(instance,kPorts[i],values+i);
         activate();
     }
     void activate() override {
@@ -24,14 +23,14 @@ class Plettro final : public Plugin {
     const char* getLabel() const override { return "Plettro"; }
     const char* getMaker() const override { return "Fabrizio's Guitar Space - Guido Rizzi"; }
     const char* getLicense() const override { return "GPL-3.0-only"; }
-    uint32_t getVersion() const override { return d_version(0,3,2); }
+    uint32_t getVersion() const override { return d_version(0,3,3); }
     void initParameter(uint32_t i, Parameter& p) override {
         switch (i) {
 #include "ports.inc"
         }
     }
     float getParameterValue(uint32_t i) const override {return values[i];}
-    void setParameterValue(uint32_t i,float value) override {if(i<9) values[i]=value;}
+    void setParameterValue(uint32_t i,float value) override {if(i<kInputs) values[i]=value;}
     void run(const float** in,float** out,uint32_t frames) override {
         for(unsigned i=0;i<2;i++){
             if(!instance) {std::copy_n(in[i],frames,out[i]);continue;}
@@ -42,7 +41,7 @@ class Plettro final : public Plugin {
     }
 public:
     Plettro():Plugin(kParameters,0,0) {
-        for(unsigned i=0;i<9;i++){
+        for(unsigned i=0;i<kInputs;i++){
             Parameter p;
             initParameter(i,p);
             values[i]=p.ranges.def;
