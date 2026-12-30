@@ -4,6 +4,7 @@ use std::sync::Mutex;
 
 pub enum Mode {
     Exercise,
+    Practice(Arc<Plan>),
     Preview { tuning: bool },
     Calibration(Arc<crate::calibration::Probe>),
 }
@@ -75,13 +76,17 @@ impl Session {
             }
             _ => None,
         };
+        let plan = match &mode {
+            Mode::Practice(plan) => Some(plan.clone()),
+            _ => None,
+        };
         let probe = match mode {
             Mode::Calibration(probe) => Some((probe.capture(sample_rate)?, probe)),
             _ => None,
         };
         let continuous = p.continuous;
         let mut detector = Picking::new(sample_rate, p.gain, p.sense);
-        let mut metronome = Metronome::new(division, continuous);
+        let mut metronome = metronome(division, continuous, plan.as_ref());
         let click_volume = metronome.click.clone();
         let guide_volume = metronome.guide_volume.clone();
         click_volume.store(click_percent, Relaxed);
@@ -91,6 +96,9 @@ impl Session {
         let peak = Arc::new(AtomicU32::new(0));
 
         let (tx, hits) = sync_channel(256);
+        let notes = plan
+            .map(|p| crate::pitch::start(sample_rate, p, tx.clone()))
+            .transpose()?;
 
         let count = Arc::new(AtomicU32::new(0));
         let counter = count.clone();
@@ -115,6 +123,9 @@ impl Session {
             if lost {
                 n = 0;
                 detector.reset_gap();
+                if let Some(notes) = &notes {
+                    notes.reset();
+                }
                 trace.input.xrun();
                 trace.output.xrun();
             }
@@ -150,16 +161,20 @@ impl Session {
                 buf[n] = sample;
                 n += 1;
                 if n == buf.len() {
+                    if let Some(notes) = &notes {
+                        notes.block(now - 127. / rate, buf);
+                    }
                     if let Some(tuner) = &feed {
                         tuner.send(buf);
                     } else if let Some(onset) = detector.detect(&buf, now - 127. / rate) {
+                        let grid = onset - 4. * beat - offset;
                         if preview {
                             counter.fetch_add(1, Relaxed);
-                        } else if tx
-                            .try_send(Event::Attack(onset - 4. * beat - offset))
-                            .is_err()
-                        {
+                        } else if tx.try_send(Event::Attack(grid)).is_err() {
                             trace.fail("attacks.queue", None);
+                        }
+                        if let Some(notes) = &notes {
+                            notes.attack(onset, grid);
                         }
                     }
                     n = 0;
@@ -326,6 +341,58 @@ fn jack_continuous_keeps_clicking_after_16_bars() {
         assert_eq!(late > 0.1, continuous);
         assert_eq!(trace.clicks.load(Relaxed) > 68, continuous);
     }
+}
+
+#[test]
+fn jack_guided_exercise_hears_the_notes_and_stops() {
+    // One loop of a single C4 at 200 BPM: 4 beats of count-in and 8 of notes.
+    let plan = Arc::new(Plan::new(0, 200., Some(1), 0));
+    let prefs = Preferences {
+        bpm: 200.,
+        pattern: 3,
+        gain: false,
+        ..Default::default()
+    };
+    let trace = Arc::new(Trace::new(&prefs, "test"));
+    let slot = Slot::default();
+    let session = Session::start_jack(
+        trace.clone(),
+        slot.clone(),
+        &prefs,
+        Mode::Practice(plan.clone()),
+        test_route(),
+        0,
+        0,
+    )
+    .unwrap()
+    .0;
+    let mut out = [0.; 256];
+    let mut found = Vec::new();
+    for i in 0..(14. * 0.3 * 48000. / 256.) as u32 {
+        let input: [f32; 256] = std::array::from_fn(|j| {
+            let t = (i * 256 + j as u32) as f64 / 48000. - 1.2;
+            if !(0. ..2.4).contains(&t) {
+                return 0.;
+            }
+            let age = t % 0.1;
+            let phase = std::f64::consts::TAU * age;
+            let tone = (phase * 261.63).sin() + 0.4 * (phase * 523.25).sin();
+            let pick = 0.4 * (phase * 3100.).sin() * (-age * 400.).exp();
+            (0.2 * (tone * (-age * 4.).exp() + pick)) as f32
+        });
+        slot.render(i * 256, &input, &mut out);
+        // Let the worker keep up: this runs much faster than real time.
+        std::thread::sleep(std::time::Duration::from_micros(500));
+        found.extend(session.hits.try_iter());
+    }
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    found.extend(session.hits.try_iter());
+    let right = found
+        .iter()
+        .filter(|e| matches!(e, Event::Pitch(_, crate::pitch::Verdict::Right)))
+        .count();
+    assert_eq!(right, 24, "{found:?}");
+    assert_eq!(trace.clicks.load(Relaxed), 12);
 }
 
 #[test]

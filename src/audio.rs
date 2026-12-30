@@ -1,4 +1,5 @@
 use crate::diagnostics::Trace;
+use crate::exercises::Plan;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     Sample, SampleFormat, Stream, StreamInstant,
@@ -11,6 +12,24 @@ use std::sync::{
 };
 
 use plettro::metronome::Metronome;
+
+/// The shared metronome. A guided exercise sets how long it plays and silences
+/// the guide in the pauses.
+fn metronome(division: usize, continuous: bool, plan: Option<&Arc<Plan>>) -> Metronome {
+    let mut m = Metronome::new(division, continuous);
+    if let Some(plan) = plan {
+        if let Some(beats) = plan.beats() {
+            m.beats = beats + 4;
+        }
+        let plan = plan.clone();
+        m.rest = Some(Box::new(move |slot| {
+            slot.checked_sub(4 * plan.division)
+                .is_some_and(|i| plan.note(i).is_none())
+        }));
+    }
+    m
+}
+
 // Keep stream creation, playback and disposal on one thread. CPAL streams
 // never cross threads and a slow driver cannot block the Rune event loop.
 // Do not open the next ASIO stream until the previous driver has released its buffers.
@@ -113,7 +132,12 @@ impl PlaybackClock {
 #[derive(Debug)]
 pub enum Event {
     Attack(f64),
-    Gap { from: f64, to: f64 },
+    Gap {
+        from: f64,
+        to: f64,
+    },
+    /// The note heard after the attack at the same time, in guided exercises.
+    Pitch(f64, crate::pitch::Verdict),
 }
 #[derive(Default)]
 struct Timeline {
@@ -323,6 +347,28 @@ pub fn devices(_asio: bool) -> Inputs {
     list.sort_by_key(|(name, _)| Some(name) != default.as_ref());
     list
 }
+#[cfg(test)]
+impl Session {
+    /// Without a device, for the interface tests.
+    pub fn idle(beat: f64) -> Self {
+        Self {
+            driver: Driver {
+                _stop: None,
+                #[cfg(target_os = "linux")]
+                _jack: None,
+                ready: Arc::new(AtomicBool::new(true)),
+                started: std::time::Instant::now(),
+            },
+            hits: sync_channel(1).1,
+            elapsed: Arc::new(PlaybackClock::new()),
+            peak: Default::default(),
+            guide_volume: Default::default(),
+            click_volume: Default::default(),
+            latency: 0.,
+            beat,
+        }
+    }
+}
 impl Session {
     pub fn start(
         trace: Arc<Trace>,
@@ -337,9 +383,10 @@ impl Session {
         click_percent: u32,
         division: usize,
         guide_percent: u32,
+        plan: Option<Arc<Plan>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let continuous = prefs.continuous;
-        let mut metronome = Metronome::new(division, continuous);
+        let mut metronome = metronome(division, continuous, plan.as_ref());
         let click_volume = metronome.click.clone();
         let guide_volume = metronome.guide_volume.clone();
         click_volume.store(click_percent, Relaxed);
@@ -387,6 +434,9 @@ impl Session {
                 .transpose()?;
             let _ = trace.timing.route.set(route.clone());
             let mut detector = Picking::new(ic.sample_rate(), gain, sensitivity);
+            let pitch = plan
+                .map(|p| crate::pitch::start(ic.sample_rate(), p, tx.clone()))
+                .transpose()?;
             let mut buf = [0.; 128];
             let mut n = 0;
             let mut stamp = 0.;
@@ -453,6 +503,9 @@ impl Session {
                             ) {
                                 n = 0;
                                 detector.reset_gap();
+                                if let Some(pitch) = &pitch {
+                                    pitch.reset();
+                                }
                             }
                             let mut max = 0f32;
                             for (i, frame) in data.chunks_exact(inch).enumerate() {
@@ -463,12 +516,16 @@ impl Session {
                                 max = max.max(buf[n].abs());
                                 n += 1;
                                 if n == 128 {
+                                    if let Some(pitch) = &pitch {
+                                        pitch.block(stamp, buf);
+                                    }
                                     if let Some(onset) = detector.detect(&buf, stamp) {
-                                        if tx
-                                            .try_send(Event::Attack(onset - 4. * beat - offset))
-                                            .is_err()
-                                        {
+                                        let grid = onset - 4. * beat - offset;
+                                        if tx.try_send(Event::Attack(grid)).is_err() {
                                             err.fail("attack.queue", None)
+                                        }
+                                        if let Some(pitch) = &pitch {
+                                            pitch.attack(onset, grid);
                                         }
                                     }
                                     n = 0;
@@ -696,6 +753,28 @@ fn separate_input_channels() {
 }
 
 #[test]
+fn guide_rests_in_the_pauses_and_stops_with_the_last_loop() {
+    // Two bars of triplets twice, with a bar of rest in between.
+    let plan = Arc::new(Plan::new(0, 100., Some(2), 1));
+    let beat = 60. / plan.bpm;
+    let mut guide = metronome(plan.division, false, Some(&plan));
+    guide.guide_volume.store(80, Relaxed);
+    let mut click = metronome(plan.division, false, Some(&plan));
+    click.click.store(80, Relaxed);
+    let mut clicks = 0;
+    for i in 0..30 * 3 {
+        let now = i as f64 / 3. * beat + 1e-4;
+        // Count-in, loop, pause, loop, then nothing.
+        let expected = i < 36 || (48..72).contains(&i);
+        assert_eq!(guide.sample(now, beat, |_| {}) != 0., expected, "{i}");
+        // The click goes on in the pause and stops with the last loop.
+        let sound = click.sample(now, beat, |k| clicks = k) != 0.;
+        assert_eq!(sound, i % 3 == 0 && i < 72, "{i}");
+    }
+    assert_eq!(clicks, 24);
+}
+
+#[test]
 fn integer_input_levels() {
     assert_eq!(channel_peak(&[0i16, -16384, 0, 0], 2, 1), 0.5);
     assert_eq!(channel_peak(&[i32::MIN, 0], 2, 0), 1.);
@@ -814,6 +893,74 @@ mod recovery_tests {
         assert_eq!(app.engine.count(), 126);
         assert!(trace.report().contains("Excluded notes: 2"));
         assert_eq!(app.status, M::Results);
+    }
+    #[test]
+    fn guided_exercise_scores_through_a_pause_and_ends() {
+        let mut app = App::default();
+        app.prefs = Preferences::default();
+        app.prefs.practice.exercise = "cm7-single-note".into();
+        app.prefs.practice.bpm = 120.;
+        app.prefs.practice.loops = 2;
+        app.prefs.practice.pause = 1;
+        app.reset_practice();
+        let p = app.practice_prefs();
+        assert_eq!(
+            (p.bpm, p.continuous, crate::PATTERNS[p.pattern].1),
+            (120., false, 4)
+        );
+        let trace = Arc::new(Trace::new(&p, "guided"));
+        app.trace = trace.clone();
+        let (tx, hits) = sync_channel(256);
+        let clock = Arc::new(PlaybackClock::new());
+        app.practice.session = Some(Session {
+            driver: Driver {
+                _stop: Some(std::sync::mpsc::channel().0),
+                #[cfg(target_os = "linux")]
+                _jack: None,
+                ready: Arc::new(AtomicBool::new(true)),
+                started: std::time::Instant::now(),
+            },
+            hits,
+            elapsed: clock.clone(),
+            peak: Default::default(),
+            guide_volume: Default::default(),
+            click_volume: Default::default(),
+            latency: 0.,
+            beat: 0.5,
+        });
+        // The free exercise cannot start or change this one.
+        assert!(app.practice.active() && !app.practice_blocked());
+        app.choose_exercise(0);
+        assert_eq!(app.practice.take.plan.exercise, 9);
+        clock.anchor(1., 0.);
+        app.poll();
+        app.poll_practice();
+        assert_eq!(app.practice.status, M::CountIn);
+        // The first loop, the pause and half of the second loop.
+        clock.anchor(2. + 4. + 2. + 2., 0.);
+        for i in 0..64 {
+            let t = i as f64 * 0.125;
+            tx.send(Event::Attack(t)).unwrap();
+            let verdict = if i == 5 {
+                crate::pitch::Verdict::Wrong(62)
+            } else {
+                crate::pitch::Verdict::Right
+            };
+            tx.send(Event::Pitch(t, verdict)).unwrap();
+        }
+        app.poll_practice();
+        assert_eq!(app.practice.status, M::Playing);
+        let s = app.practice.take.total();
+        assert_eq!((s.expected, s.on_time, s.missed, s.extra), (48, 48, 0, 0));
+        assert_eq!((s.right, s.wrong), (47, 1));
+        clock.anchor(2. + 10. + 0.3, 0.);
+        app.poll_practice();
+        assert!(app.practice.session.is_none() && !app.practice.active());
+        assert_eq!(app.practice.status, M::Results);
+        assert_eq!(app.practice.take.total().missed, 16);
+        assert_eq!(app.practice.take.last_loop().unwrap().on_time, 16);
+        // The free exercise is untouched.
+        assert!(app.status == M::Ready && app.engine.count() == 0);
     }
     #[test]
     fn persistent_and_non_xrun_errors_are_fatal() {

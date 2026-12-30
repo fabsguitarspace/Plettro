@@ -7,8 +7,12 @@ fn click_gain(percent: u32, peak: f32, accent: bool) -> f32 {
     level * (if accent { 0.96 } else { 0.78 }) / peak.max(0.001)
 }
 
+/// Clicks in the free exercise: the count-in and 16 bars.
+const BEATS: usize = 68;
+/// Tells which guide positions are silent, counted from the first click.
+pub type Rest = Box<dyn Fn(usize) -> bool + Send>;
+
 struct Guide {
-    continuous: bool,
     division: usize,
     last: usize,
     level: f32,
@@ -29,7 +33,6 @@ impl Guide {
             })
             .collect();
         Self {
-            continuous: false,
             division,
             last: usize::MAX,
             level: 0.,
@@ -38,16 +41,21 @@ impl Guide {
             control,
         }
     }
-    fn sample(&mut self, now: f64, beat: f64) -> f32 {
+    /// `beats` is None in an endless exercise.
+    fn sample(&mut self, now: f64, beat: f64, beats: Option<usize>, rest: Option<&Rest>) -> f32 {
         // Use the metronome clock directly so triplets never accumulate rounding error.
         let position = now / beat * self.division as f64;
-        if position < 0. || (!self.continuous && position >= 68. * self.division as f64) {
+        if position < 0. || beats.is_some_and(|n| position >= (n * self.division) as f64) {
             return 0.;
         }
         let slot = position.floor() as usize;
         if self.last != slot {
             self.last = slot;
-            self.level = self.control.load(Relaxed).min(100) as f32 * 0.0075;
+            self.level = if rest.is_some_and(|rest| rest(slot)) {
+                0.
+            } else {
+                self.control.load(Relaxed).min(100) as f32 * 0.0075
+            };
         }
         let pos = position.fract() * beat * self.rate / self.division as f64;
         let i = pos as usize;
@@ -103,26 +111,30 @@ fn guide_matches_grid_and_switches_at_onsets() {
         let control = Arc::new(AtomicU32::new(80));
         let mut g = Guide::new(division, control.clone(), rate, &tick, peak);
         let beat = 60. / 173.;
-        assert_ne!(g.sample(0., beat), 0.);
+        let end = Some(BEATS);
+        assert_ne!(g.sample(0., beat, end, None), 0.);
         for i in 0..68 * division {
             let onset = (i as f64 / division as f64) * beat;
-            assert_eq!(g.sample(onset - 0.001, beat), 0.);
+            assert_eq!(g.sample(onset - 0.001, beat, end, None), 0.);
             let enabled = i % 5 != 1;
             control.store(if enabled { 80 } else { 0 }, Relaxed);
-            assert_eq!(g.sample(onset + 1e-9, beat) != 0., enabled);
-            assert_eq!(g.sample(onset + 0.03, beat), 0.);
+            assert_eq!(g.sample(onset + 1e-9, beat, end, None) != 0., enabled);
+            assert_eq!(g.sample(onset + 0.03, beat, end, None), 0.);
         }
-        assert_eq!(g.sample(68. * beat + 1e-9, beat), 0.);
-        g.continuous = true;
+        assert_eq!(g.sample(68. * beat + 1e-9, beat, end, None), 0.);
         control.store(80, Relaxed);
-        assert_ne!(g.sample(68. * beat + 1e-9, beat), 0.);
-        assert_ne!(g.sample(400. * beat + 1e-9, beat), 0.);
+        assert_ne!(g.sample(68. * beat + 1e-9, beat, None, None), 0.);
+        assert_ne!(g.sample(400. * beat + 1e-9, beat, None, None), 0.);
     }
 }
 
 pub struct Metronome {
     pub click: Arc<AtomicU32>,
     pub guide_volume: Arc<AtomicU32>,
+    /// Beats to play, count-in included, unless continuous.
+    pub beats: usize,
+    pub rest: Option<Rest>,
+    continuous: bool,
     guide: Guide,
     tick: Vec<f32>,
     peak: f32,
@@ -134,11 +146,13 @@ impl Metronome {
         let (rate, tick) = load_click();
         let peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
         let guide_volume = Arc::new(AtomicU32::new(0));
-        let mut guide = Guide::new(division, guide_volume.clone(), rate, &tick, peak);
-        guide.continuous = continuous;
+        let guide = Guide::new(division, guide_volume.clone(), rate, &tick, peak);
         Self {
             click: Arc::new(AtomicU32::new(0)),
             guide_volume,
+            beats: BEATS,
+            rest: None,
+            continuous,
             guide,
             tick,
             peak,
@@ -150,14 +164,15 @@ impl Metronome {
         self.last = -1;
         self.guide.last = usize::MAX;
         self.guide.division = division;
-        self.guide.continuous = continuous;
+        self.continuous = continuous;
     }
     pub fn sample(&mut self, now: f64, beat: f64, onset: impl FnOnce(u32)) -> f32 {
+        let beats = (!self.continuous).then_some(self.beats);
         let k = (now / beat).floor();
         let accent = k as i32 % 4 == 0;
         if k as i32 != self.last {
             self.last = k as i32;
-            self.volume = if self.last >= 0 && (self.guide.continuous || self.last < 68) {
+            self.volume = if self.last >= 0 && beats.is_none_or(|n| self.last < n as i32) {
                 onset(self.last as u32 + 1);
                 click_gain(self.click.load(Relaxed), self.peak, accent)
             } else {
@@ -171,7 +186,8 @@ impl Metronome {
         } else {
             0.
         };
-        let combined = value * self.volume + self.guide.sample(now, beat);
+        let combined =
+            value * self.volume + self.guide.sample(now, beat, beats, self.rest.as_ref());
         let excess = combined.abs() - 0.85;
         if excess > 0. {
             combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))

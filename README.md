@@ -23,11 +23,21 @@ L’analisi si concentra sull’istante in cui il plettro colpisce la corda. Puo
 
 Dalla versione 0.3.0 scegli **16 battute** o **∞ Continuo** prima di partire. Dopo il conteggio iniziale la percentuale si aggiorna mentre suoni. All’inizio considera solo le posizioni ritmiche già trascorse. In modalità continua, dopo 16 battute, ogni nuova posizione valutata sostituisce la più vecchia. Anche le pennate extra e le esclusioni dovute agli Xrun escono dalla finestra. **Stop** conserva il risultato parziale fino alla prossima prova o alla modifica del tempo, della suddivisione o della modalità.
 
-Usa **Ingresso**, **Esercizio** e **Andamento** per chiudere o riaprire i pannelli. Chiudendo i primi due la percentuale diventa ancora più grande. Plettro ricorda la modalità e i pannelli chiusi.
+In alto trovi il display con punteggio, scarto e andamento, sotto gli otto comandi dell’esercizio e in fondo l’audio. Ogni comando ha **−** e **+**. La barra sotto il valore serve per andare subito a un punto preciso: è uno slider per i numeri e ha un segmento per ogni scelta, per esempio cinque per la suddivisione. Clic e guida si regolano anche mentre suoni.
+
+Usa **Andamento**, **Esercizio** e **Audio** per chiudere o riaprire i pannelli. Chiudendo gli ultimi due la percentuale diventa ancora più grande. Plettro ricorda la modalità e i pannelli chiusi.
 
 A esercizio fermo scegli la sorgente e il canale della chitarra, poi apri **Accordatore**. Suona una corda alla volta e smorza le altre. La nota più vicina e la frequenza sono calcolate con riferimento La4 a 440 Hz. A sinistra il suono è calante, a destra è crescente. L’indicatore diventa verde entro ±3 cent. In accordatura standard le corde dalla più grave alla più acuta sono E2, A2, D3, G3, B3 ed E4. Chiudi l’accordatore prima di avviare l’esercizio.
 
 Puoi regolare gli slider anche da tastiera. Raggiungili con **Tab**, poi usa le **frecce** per variare di 1, **Pag su/Pag giù** per variare di 10 e **Inizio/Fine** per andare agli estremi. I lettori di schermo ne leggono nome e valore.
+
+## Esercizi guidati
+
+Premi **Esercizi guidati** e scegli una tablatura dal catalogo. Si apre una finestra dedicata con la tablatura che scorre e la tastiera, dove ogni nota si accende a tempo. Plettro valuta sia l’attacco sia la nota suonata. Puoi impostare il numero di loop, aggiungere una battuta di pausa ogni tot loop oppure proseguire senza fermarti.
+
+[![Finestra degli esercizi guidati con tablatura, tastiera e punteggi](docs/guidati.png)](docs/esercizi.md#esercizi-guidati)
+
+*Esempio con pennate simulate. [Scopri come usare gli esercizi guidati](docs/esercizi.md#esercizi-guidati).*
 
 ## Aggiornamenti
 
@@ -39,7 +49,7 @@ Puoi ripetere il controllo da **Crediti → Verifica aggiornamenti**. La richies
 
 Da Plettro 0.2.3 puoi misurare lo scarto residuo tra il clic in uscita e il segnale che torna in ingresso. La correzione cambia la posizione temporale delle pennate nel grafico e nel punteggio. Il ritardo che senti in cuffia resta invariato.
 
-1. Scegli driver, ingresso, canale e uscita che userai per esercitarti. Premi **Calibra** vicino all’offset.
+1. Scegli driver, ingresso, canale e uscita che userai per esercitarti. Premi **Calibra** in alto a destra.
 2. **Loopback** è il metodo consigliato. Abbassa il volume, disattiva il monitoraggio diretto e quello software e collega un’uscita di linea a un ingresso di linea compatibile. Evita uscite amplificate e ingressi microfonici. Se usi un’interfaccia multicanale, scegli una delle prime due uscite.
 3. In alternativa scegli **Acustica** con altoparlanti e microfono. Il risultato include distanza e riflessioni. È valido per quel percorso audio. Un profilo misurato con il microfono del computer non si trasferisce all’ingresso USB della chitarra.
 4. Premi **Misura** e non suonare per circa 22 secondi. Plettro emette 20 brevi segnali e ne usa altri 6 per verificare la correzione. Puoi interrompere la misura con **Stop**. I campioni sono elaborati in memoria e non vengono salvati né inviati.

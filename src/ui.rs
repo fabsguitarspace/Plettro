@@ -1,8 +1,11 @@
 #[cfg(target_os = "linux")]
 mod jack;
+pub mod practice;
 use super::{App, Relaxed, PATTERNS};
 #[path = "icons.rs"]
 mod icons;
+#[cfg(test)]
+mod screenshots;
 use crate::i18n::{Language, Message as M};
 use crate::updates::{self, State as Update};
 use icons::Icon;
@@ -48,15 +51,6 @@ fn button(
         "cal-start" => Icon::Waveform,
         "cal-save" => Icon::FloppyDisk,
         "download-update" => Icon::DownloadSimple,
-        "duration-loop" => Icon::Infinity,
-        "duration-16" => Icon::Metronome,
-        "guide" => {
-            if selected {
-                Icon::SpeakerHigh
-            } else {
-                Icon::SpeakerSlash
-            }
-        }
         "preview" => {
             if selected {
                 Icon::Stop
@@ -143,16 +137,11 @@ fn slider(key: &str, name: &str, w: f32, s: &App, enabled: bool, scale: Scale) -
         .range_value(value, min, max)
         .range_step(1.)
         .a11y_value(format!("{value}{unit}"))
-        .size(w, 28.)
+        .size(w, 22.)
         .radius(6.)
-        .child(el().size(w, 5.).absolute(0., 12.).radius(3.).fill(LINE))
-        .child(
-            el().size(x + 6., 5.)
-                .absolute(0., 12.)
-                .radius(3.)
-                .fill(LIME),
-        )
-        .child(el().size(12., 12.).absolute(x, 8.5).radius(6.).fill(WHITE));
+        .child(el().size(w, 5.).absolute(0., 9.).radius(3.).fill(LINE))
+        .child(el().size(x + 6., 5.).absolute(0., 9.).radius(3.).fill(LIME))
+        .child(el().size(12., 12.).absolute(x, 5.5).radius(6.).fill(WHITE));
     if enabled {
         track
             .focusable(true)
@@ -189,24 +178,39 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
         .get(s.device)
         .map(|d| d.0.as_str())
         .unwrap_or(tr(M::Absent));
-    let title = format!("{}  ▾", name.chars().take(27).collect::<String>());
+    // Input and output share one row when the window has room for both.
+    let wide = w >= 840. && !p.use_asio();
+    let short = |name: &str, max: usize| {
+        let more = if name.chars().count() > max {
+            "…"
+        } else {
+            ""
+        };
+        format!("{}{more}  ▾", name.chars().take(max).collect::<String>())
+    };
+    let title = short(name, if wide { 20 } else { 27 });
     let mut panel = col()
         .w_full()
-        .gap(10.)
-        .padding(16.)
+        .gap(8.)
+        .padding(12.)
         .radius(16.)
         .fill(PANEL)
         .child(
             line()
                 .child(label(tr(M::Input), 13., GRAY))
-                .child(button("source", &title, false, enabled, |s| {
-                    s.output_menu = false;
-                    s.menu = !s.menu
-                }))
+                .child(button(
+                    "source",
+                    &title,
+                    false,
+                    enabled && !s.devices.is_empty(),
+                    |s| {
+                        s.output_menu = false;
+                        s.menu = !s.menu
+                    },
+                ))
                 .child(button("refresh", tr(M::Refresh), false, enabled, |s| {
                     s.refresh()
                 }))
-                .child(space())
                 .child(label(tr(M::Channel), 13., GRAY))
                 .child(stepper(
                     "channel",
@@ -216,7 +220,13 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
                         s.prefs.channel =
                             (s.prefs.channel as i32 + d).clamp(1, s.channels as i32) as usize
                     },
-                )),
+                ))
+                .child(space())
+                .child(if wide {
+                    output_row(s, enabled, 22)
+                } else {
+                    el()
+                }),
         );
     #[cfg(all(windows, feature = "asio"))]
     {
@@ -241,9 +251,61 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
         }
         panel = panel.child(drivers);
     }
-    if s.menu && enabled {
+    if !p.use_asio() && !wide {
+        panel = panel.child(output_row(s, enabled, 50));
+    }
+    if s.scan.is_some() {
+        panel = panel.child(label(tr(M::Scanning), 13., GRAY));
+    } else if s.devices.get(s.device).is_none() {
+        let message = if p.use_asio() && s.devices.is_empty() {
+            M::NoAsio
+        } else {
+            M::Disconnected
+        };
+        panel = panel.child(label(tr(message), 13., LATE));
+    }
+    if (s.preview.is_some() || s.session.is_some()) && s.trace.alternate() != 0 {
+        panel = panel.child(label(
+            format!("{} {}", tr(M::OtherChannel), s.trace.alternate()),
+            14.,
+            LIME,
+        ));
+    }
+    panel.child(level_row(s, w, enabled))
+}
+/// The list of inputs or outputs, over the page: the Audio panel sits at the
+/// bottom, so the list opens towards the side with more room.
+fn device_menu(s: &App) -> Option<El> {
+    use rune::{Align, Side};
+    let anchor = if s.menu {
+        "source"
+    } else if s.output_menu {
+        "output"
+    } else {
+        return None;
+    };
+    let mut list = col()
+        .key("device-menu")
+        .role("dialog")
+        .label(
+            s.prefs
+                .language
+                .text(if s.menu { M::Input } else { M::Output }),
+        )
+        .modal(true, |s: &mut App| {
+            s.menu = false;
+            s.output_menu = false;
+        })
+        .anchored_fit(anchor, Side::Top, Align::Start, 6.)
+        .gap(4.)
+        .padding(8.)
+        .radius(12.)
+        .fill(PANEL)
+        .border(1., LINE)
+        .scroll(ScrollSpec::default());
+    if s.menu {
         for (i, (name, _)) in s.devices.iter().enumerate() {
-            panel = panel.child(button(
+            list = list.child(button(
                 &format!("source-{i}"),
                 name,
                 i == s.device,
@@ -257,74 +319,70 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
                     s.check_channel();
                     s.menu = false;
                 },
-            ))
+            ));
         }
-    }
-    if !p.use_asio() {
-        let selected = match &p.output {
-            None => tr(M::SystemDefault),
-            Some(id) => s
-                .outputs
-                .iter()
-                .find(|(key, _)| key == id)
-                .map(|(_, n)| n.as_str())
-                .unwrap_or(tr(M::Absent)),
-        };
-        panel = panel.child(line().child(label(tr(M::Output), 13., GRAY)).child(button(
-            "output",
-            &format!("{}  ▾", selected.chars().take(50).collect::<String>()),
-            false,
-            enabled,
+    } else {
+        list = list.child(button(
+            "output-default",
+            s.prefs.language.text(M::SystemDefault),
+            s.prefs.output.is_none(),
+            true,
             |s| {
-                s.menu = false;
-                s.output_menu = !s.output_menu;
+                s.prefs.output = None;
+                s.output_menu = false;
             },
-        )));
-        if enabled && s.output_menu {
-            panel = panel.child(button(
-                "output-default",
-                tr(M::SystemDefault),
-                p.output.is_none(),
+        ));
+        for (i, (id, name)) in s.outputs.iter().enumerate() {
+            list = list.child(button(
+                &format!("output-{i}"),
+                name,
+                s.prefs.output.as_ref() == Some(id),
                 true,
-                |s| {
-                    s.prefs.output = None;
+                move |s| {
+                    s.prefs.output = Some(s.outputs[i].0.clone());
                     s.output_menu = false;
                 },
             ));
-            for (i, (id, name)) in s.outputs.iter().enumerate() {
-                panel = panel.child(button(
-                    &format!("output-{i}"),
-                    name,
-                    p.output.as_ref() == Some(id),
-                    true,
-                    move |s| {
-                        s.prefs.output = Some(s.outputs[i].0.clone());
-                        s.output_menu = false;
-                    },
-                ));
-            }
         }
     }
-    if s.scan.is_some() {
-        panel = panel.child(label(tr(M::Scanning), 13., GRAY));
-    } else if s.devices.get(s.device).is_none() {
-        let message = if p.use_asio() && s.devices.is_empty() {
-            M::NoAsio
-        } else {
-            M::Disconnected
-        };
-        panel = panel.child(label(tr(message), 13., LATE));
-    }
+    Some(list)
+}
+fn output_row(s: &App, enabled: bool, max: usize) -> El {
+    let tr = |key| s.prefs.language.text(key);
+    let selected = match &s.prefs.output {
+        None => tr(M::SystemDefault),
+        Some(id) => s
+            .outputs
+            .iter()
+            .find(|(key, _)| key == id)
+            .map(|(_, n)| n.as_str())
+            .unwrap_or(tr(M::Absent)),
+    };
+    let more = if selected.chars().count() > max {
+        "…"
+    } else {
+        ""
+    };
+    line().child(label(tr(M::Output), 13., GRAY)).child(button(
+        "output",
+        &format!(
+            "{}{more}  ▾",
+            selected.chars().take(max).collect::<String>()
+        ),
+        false,
+        enabled,
+        |s| {
+            s.menu = false;
+            s.output_menu = !s.output_menu;
+        },
+    ))
+}
+fn level_row(s: &App, w: f32, enabled: bool) -> El {
+    let lang = s.prefs.language;
+    let tr = |key| lang.text(key);
     let test = s.preview.is_some();
     let on = test || s.session.is_some();
     let (level, peak, clip) = s.meter.values();
-    if on && s.trace.alternate() != 0 {
-        panel = panel.child(label(
-            format!("{} {}", tr(M::OtherChannel), s.trace.alternate()),
-            14.,
-            LIME,
-        ));
-    }
     let width = w - 32. - 250.;
     let mut meter = el().size(width, 28.);
     for i in 0..60 {
@@ -367,237 +425,412 @@ fn input_panel(s: &App, w: f32, enabled: bool) -> El {
     } else {
         lang.decimal(format!("{peak:.1} dBFS"))
     };
-    let mut settings = line().child(label(tr(M::Sound), 13., GRAY));
-    for (name, gain) in [(tr(M::Clean), false), (tr(M::Distorted), true)] {
-        settings = settings.child(button(
-            if gain { "distorted" } else { "clean" },
-            name,
-            gain == p.gain,
-            enabled,
-            move |s| s.prefs.gain = gain,
-        ))
-    }
-    settings = settings
-        .child(space())
-        .child(label(tr(M::Sensitivity), 13., GRAY));
-    for (i, name) in [tr(M::High), tr(M::Medium), tr(M::Low)]
-        .into_iter()
-        .enumerate()
-    {
-        settings = settings.child(button(
-            &format!("sense-{i}"),
-            name,
-            p.sense == i,
-            enabled,
-            move |s| s.prefs.sense = i,
-        ));
-    }
-    panel
+    line()
         .child(
-            line()
-                .child(
-                    button(
-                        "preview",
-                        if test { tr(M::StopTest) } else { tr(M::Test) },
-                        test,
-                        enabled,
-                        |s| {
-                            if s.preview.take().is_some() {
-                                s.status = if s.done { M::Results } else { M::Ready }
-                            } else {
-                                s.preview_input()
-                            }
-                        },
-                    )
-                    .w(132.),
-                )
-                .child(meter)
-                .child(space())
-                .child(label(volume, 13., if on && clip { LATE } else { WHITE })),
+            button(
+                "preview",
+                if test { tr(M::StopTest) } else { tr(M::Test) },
+                test,
+                enabled,
+                |s| {
+                    if s.preview.take().is_some() {
+                        s.status = if s.done { M::Results } else { M::Ready }
+                    } else {
+                        s.preview_input()
+                    }
+                },
+            )
+            .w(132.),
         )
-        .child(settings)
+        .child(meter)
+        .child(space())
+        .child(label(volume, 13., if on && clip { LATE } else { WHITE }))
 }
-fn controls(s: &App, enabled: bool) -> El {
+/// Small button for the line above a control.
+fn chip(
+    key: &str,
+    title: &str,
+    icon: Option<Icon>,
+    selected: bool,
+    enabled: bool,
+    f: impl Fn(&mut App) + 'static,
+) -> El {
+    let mut content = line().gap(4.);
+    if let Some(icon) = icon {
+        content = content.child(icon.view(selected));
+    }
+    let b = el()
+        .key(key.to_owned())
+        .role("button")
+        .label(title.to_owned())
+        .focusable(enabled)
+        .center()
+        .h(22.)
+        .px(7.)
+        .radius(6.)
+        .fill(if selected { LIME } else { CTRL })
+        .child(content.child(label(title, 12., if selected { BG } else { WHITE })));
+    if enabled {
+        b.on_press(move |s: &mut App| s.change(&f))
+    } else {
+        b.opacity(0.55)
+    }
+}
+/// One control of the grid: title, − value +, and below it the whole range,
+/// as a slider or as one mark per choice.
+struct Cell {
+    key: &'static str,
+    title: El,
+    value: String,
+    /// Which of − and + still have somewhere to go.
+    steps: [bool; 2],
+    delta: fn(&mut App, i32),
+    range: El,
+}
+impl Cell {
+    fn view(self, w: f32) -> El {
+        let step = |sign: &str, name: &str, on: bool, by: i32| {
+            let delta = self.delta;
+            let b = el()
+                .key(format!("{}-{name}", self.key))
+                .role("button")
+                .label(sign.to_owned())
+                .focusable(on)
+                .center()
+                .size(34., 34.)
+                .radius(8.)
+                .child(label(sign, 17., LIME));
+            if on {
+                b.on_press(move |s: &mut App| s.change(|s| delta(s, by)))
+            } else {
+                b.opacity(0.35)
+            }
+        };
+        let size = if self.value.chars().count() > 11 {
+            12.
+        } else {
+            14.
+        };
+        col()
+            .w(w)
+            .gap(2.)
+            .child(line().w_full().h(22.).child(self.title))
+            .child(
+                row()
+                    .center_y()
+                    .w(w)
+                    .h(34.)
+                    .radius(8.)
+                    .fill(CTRL)
+                    .child(step("−", "minus", self.steps[0], -1))
+                    .child(
+                        el().grow(1.)
+                            .center()
+                            .child(label(&self.value, size, WHITE)),
+                    )
+                    .child(step("+", "plus", self.steps[1], 1)),
+            )
+            .child(self.range)
+    }
+}
+/// Every choice stays one press away, without a button per name.
+fn marks(
+    w: f32,
+    options: &[(String, &'static str)],
+    selected: usize,
+    enabled: bool,
+    set: fn(&mut App, usize),
+) -> El {
+    let gap = 4.;
+    let each = (w - gap * (options.len() - 1) as f32) / options.len() as f32;
+    let mut marks = row().gap(gap).w(w).h(22.);
+    for (i, (key, name)) in options.iter().enumerate() {
+        let mark = el()
+            .key(key.clone())
+            .role("button")
+            .label(*name)
+            .a11y_selected(i == selected)
+            .focusable(enabled)
+            .size(each, 22.)
+            .radius(6.)
+            .child(
+                el().size(each, 5.)
+                    .absolute(0., 9.)
+                    .radius(3.)
+                    .fill(if i == selected { LIME } else { LINE }),
+            );
+        marks = marks.child(if enabled {
+            mark.on_press(move |s: &mut App| s.change(|s| set(s, i)))
+        } else {
+            mark.opacity(0.45)
+        });
+    }
+    marks
+}
+// Both volumes also work during the exercise.
+fn volumes(s: &App, cw: f32) -> [Cell; 2] {
+    let tr = |key| s.prefs.language.text(key);
+    let p = &s.prefs;
+    let title = |key| label(tr(key), 12., GRAY);
+    let within = |v: f64, min: f64, max: f64, on: bool| [on && v > min, on && v < max];
+    let click = Cell {
+        key: "click",
+        title: title(M::ClickVolume),
+        value: format!("{}%", p.click_percent),
+        steps: within(p.click_percent as f64, 0., 100., true),
+        delta: |s, d| {
+            s.prefs.click_percent = (s.prefs.click_percent as i32 + 5 * d).clamp(0, 100) as u32
+        },
+        range: slider(
+            "click-slider",
+            tr(M::ClickVolume),
+            cw,
+            s,
+            true,
+            Scale {
+                min: 0.,
+                max: 100.,
+                unit: "%",
+                get: |s| s.prefs.click_percent as f64,
+                set: |s, v| s.prefs.click_percent = v as u32,
+            },
+        ),
+    };
+    let guide = Cell {
+        key: "guide",
+        title: chip(
+            "guide",
+            tr(if p.guide { M::GuideOn } else { M::GuideOff }),
+            Some(if p.guide {
+                Icon::SpeakerHigh
+            } else {
+                Icon::SpeakerSlash
+            }),
+            p.guide,
+            true,
+            |s| s.prefs.guide = !s.prefs.guide,
+        ),
+        value: format!("{}%", p.guide_percent),
+        steps: within(p.guide_percent as f64, 1., 100., p.guide),
+        delta: |s, d| {
+            s.prefs.guide_percent = (s.prefs.guide_percent as i32 + 5 * d).clamp(1, 100) as u32
+        },
+        range: slider(
+            "guide-slider",
+            tr(M::Guide),
+            cw,
+            s,
+            p.guide,
+            Scale {
+                min: 1.,
+                max: 100.,
+                unit: "%",
+                get: |s| s.prefs.guide_percent as f64,
+                set: |s, v| s.prefs.guide_percent = v as u32,
+            },
+        ),
+    };
+    [click, guide]
+}
+fn controls(s: &App, w: f32, enabled: bool) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
     let p = &s.prefs;
-    let mut patterns = line().child(label(tr(M::Subdivision), 13., GRAY));
-    for (i, (name, _)) in PATTERNS.iter().enumerate() {
-        patterns = patterns.child(button(
-            &format!("pattern-{i}"),
-            tr(*name),
-            i == p.pattern,
+    let cw = (w - 24. - 3. * 14.) / 4.;
+    let title = |key| label(tr(key), 12., GRAY);
+    let within = |v: f64, min: f64, max: f64, on: bool| [on && v > min, on && v < max];
+    let choice = |i: usize, n: usize| [enabled && i > 0, enabled && i + 1 < n];
+
+    let tempo = Cell {
+        key: "tempo",
+        title: title(M::Tempo),
+        value: format!("{} BPM", p.bpm),
+        steps: within(p.bpm, 40., 200., enabled),
+        delta: |s, d| s.prefs.bpm = (s.prefs.bpm + d as f64).clamp(40., 200.),
+        range: slider(
+            "tempo-slider",
+            tr(M::Tempo),
+            cw,
+            s,
             enabled,
-            move |s| s.prefs.pattern = i,
-        ));
-    }
-    let mut calibration = line()
-        .child(button("calibrate", tr(M::Calibrate), false, enabled, |s| {
-            s.preview = None;
-            s.menu = false;
-            s.output_menu = false;
-            s.languages = false;
-            s.status = if s.done { M::Results } else { M::Ready };
-            s.cal = crate::calibration::Dialog {
-                open: true,
-                ..Default::default()
-            };
-        }))
-        .child(button(
-            "manual-offset",
-            tr(M::Manual),
-            !p.automatic,
-            enabled,
-            |s| s.prefs.automatic = false,
-        ))
-        .child(button(
-            "profiles",
-            tr(M::Profiles),
-            p.automatic,
-            enabled && !p.profiles.is_empty(),
-            |s| s.prefs.automatic = true,
-        ));
-    if p.automatic {
-        if let Some(ms) = s
-            .trace
-            .timing
-            .applied
-            .get()
-            .filter(|_| s.session.is_some() || s.done)
-        {
-            calibration = calibration.child(if s.trace.timing.matched.load(Relaxed) {
-                label(lang.decimal(format!("{ms:+.2} ms")), 14., LIME)
+            Scale {
+                min: 40.,
+                max: 200.,
+                unit: " BPM",
+                get: |s| s.prefs.bpm,
+                set: |s, v| s.prefs.bpm = v,
+            },
+        ),
+    };
+    let names: Vec<_> = PATTERNS
+        .iter()
+        .enumerate()
+        .map(|(i, (name, _))| (format!("pattern-{i}"), tr(*name)))
+        .collect();
+    let pattern = Cell {
+        key: "pattern",
+        title: title(M::Subdivision),
+        value: tr(PATTERNS[p.pattern].0).into(),
+        steps: choice(p.pattern, PATTERNS.len()),
+        delta: |s, d| {
+            s.prefs.pattern =
+                (s.prefs.pattern as i32 + d).clamp(0, PATTERNS.len() as i32 - 1) as usize
+        },
+        range: marks(cw, &names, p.pattern, enabled, |s, i| s.prefs.pattern = i),
+    };
+    let names = [
+        ("duration-16".into(), tr(M::Fixed16)),
+        ("duration-loop".into(), tr(M::Continuous)),
+    ];
+    let duration = Cell {
+        key: "duration",
+        title: line()
+            .gap(4.)
+            .child(
+                if p.continuous {
+                    Icon::Infinity
+                } else {
+                    Icon::Metronome
+                }
+                .view(false),
+            )
+            .child(title(M::Duration)),
+        value: names[p.continuous as usize].1.into(),
+        steps: choice(p.continuous as usize, 2),
+        delta: |s, d| s.prefs.continuous = d > 0,
+        range: marks(cw, &names, p.continuous as usize, enabled, |s, i| {
+            s.prefs.continuous = i == 1
+        }),
+    };
+    let reset = !p.automatic && p.offset != 0.;
+    let offset = Cell {
+        key: "offset",
+        title: line()
+            .w_full()
+            .gap(0.)
+            .child(title(M::Offset))
+            .child(space())
+            .child(if reset {
+                chip(
+                    "reset-offset",
+                    tr(M::ResetOffset),
+                    None,
+                    false,
+                    enabled,
+                    |s| s.prefs.offset = 0.,
+                )
             } else {
-                label(tr(M::NoProfile), 14., LATE)
-            });
-        } else if let Some(last) = p.profiles.last() {
-            calibration = calibration.child(label(
-                lang.decimal(format!("{} · {:+.2} ms", tr(M::LastSaved), last.ms)),
-                14.,
-                GRAY,
-            ));
+                el()
+            }),
+        value: if p.automatic {
+            "Auto".into()
+        } else {
+            lang.decimal(format!("{} ms", p.offset))
+        },
+        steps: within(p.offset, -200., 500., enabled && !p.automatic),
+        delta: |s, d| s.prefs.offset = (s.prefs.offset + d as f64).clamp(-200., 500.),
+        range: slider(
+            "offset-slider",
+            tr(M::Offset),
+            cw,
+            s,
+            enabled && !p.automatic,
+            Scale {
+                min: -200.,
+                max: 500.,
+                unit: " ms",
+                get: |s| s.prefs.offset,
+                set: |s, v| s.prefs.offset = v,
+            },
+        ),
+    };
+    let names = [
+        ("clean".into(), tr(M::Clean)),
+        ("distorted".into(), tr(M::Distorted)),
+    ];
+    let sound = Cell {
+        key: "sound",
+        title: title(M::Sound),
+        value: names[p.gain as usize].1.into(),
+        steps: choice(p.gain as usize, 2),
+        delta: |s, d| s.prefs.gain = d > 0,
+        range: marks(cw, &names, p.gain as usize, enabled, |s, i| {
+            s.prefs.gain = i == 1
+        }),
+    };
+    // Stored from high to low, shown so that + hears more.
+    let names = [
+        ("sense-2".into(), tr(M::Low)),
+        ("sense-1".into(), tr(M::Medium)),
+        ("sense-0".into(), tr(M::High)),
+    ];
+    let shown = 2 - p.sense.min(2);
+    let sense = Cell {
+        key: "sense",
+        title: title(M::Sensitivity),
+        value: names[shown].1.into(),
+        steps: choice(shown, 3),
+        delta: |s, d| s.prefs.sense = (s.prefs.sense as i32 - d).clamp(0, 2) as usize,
+        range: marks(cw, &names, shown, enabled, |s, i| s.prefs.sense = 2 - i),
+    };
+    let [click, guide] = volumes(s, cw);
+    let grid = |cells: [Cell; 4]| {
+        let mut r = row().gap(14.);
+        for c in cells {
+            r = r.child(c.view(cw));
         }
-    }
-    if !p.automatic {
-        calibration = calibration.child(button(
-            "reset-offset",
-            tr(M::ResetOffset),
-            false,
-            enabled && p.offset != 0.,
-            |s| s.prefs.offset = 0.,
-        ));
-    }
-    col()
-        .gap(9.)
+        r
+    };
+    let mut panel = col()
+        .gap(6.)
         .w_full()
-        .padding(16.)
+        .padding(12.)
         .radius(16.)
         .fill(PANEL)
-        .child(patterns.child(space()).child(label(
-            format!("{} {}", 4 * PATTERNS[p.pattern].1, tr(M::PerBar)),
-            12.,
-            GRAY,
-        )))
-        .child(
-            line()
-                .child(label(tr(M::Tempo), 13., GRAY))
-                .child(stepper(
-                    "tempo",
-                    format!("{} BPM", p.bpm),
-                    enabled,
-                    |s, d| s.prefs.bpm = (s.prefs.bpm + d as f64).clamp(40., 200.),
-                ))
-                .child(slider(
-                    "tempo-slider",
-                    tr(M::Tempo),
-                    135.,
-                    s,
-                    enabled,
-                    Scale {
-                        min: 40.,
-                        max: 200.,
-                        unit: " BPM",
-                        get: |s| s.prefs.bpm,
-                        set: |s, v| s.prefs.bpm = v,
-                    },
-                ))
-                .child(space())
-                .child(label(tr(M::Offset), 13., GRAY))
-                .child(stepper(
-                    "offset",
-                    if p.automatic {
-                        "Auto".into()
-                    } else {
-                        format!("{} ms", p.offset)
-                    },
-                    enabled && !p.automatic,
-                    |s, d| s.prefs.offset = (s.prefs.offset + d as f64).clamp(-200., 500.),
-                ))
-                .child(slider(
-                    "offset-slider",
-                    tr(M::Offset),
-                    105.,
-                    s,
-                    enabled && !p.automatic,
-                    Scale {
-                        min: -200.,
-                        max: 500.,
-                        unit: " ms",
-                        get: |s| s.prefs.offset,
-                        set: |s, v| s.prefs.offset = v,
-                    },
-                )),
-        )
-        .child(calibration)
-        .child(
-            line()
-                .child(label(tr(M::ClickVolume), 13., GRAY))
-                .child(slider(
-                    "click-slider",
-                    tr(M::ClickVolume),
-                    150.,
-                    s,
-                    true,
-                    Scale {
-                        min: 0.,
-                        max: 100.,
-                        unit: "%",
-                        get: |s| s.prefs.click_percent as f64,
-                        set: |s, v| s.prefs.click_percent = v as u32,
-                    },
-                ))
-                .child(label(format!("{}%", p.click_percent), 13., WHITE))
-                .child(space())
-                .child(
-                    button(
-                        "guide",
-                        if p.guide {
-                            tr(M::GuideOn)
-                        } else {
-                            tr(M::GuideOff)
-                        },
-                        p.guide,
-                        true,
-                        |s| s.prefs.guide = !s.prefs.guide,
-                    )
-                    .w(168.),
-                )
-                .child(slider(
-                    "guide-slider",
-                    tr(M::Guide),
-                    145.,
-                    s,
-                    p.guide,
-                    Scale {
-                        min: 1.,
-                        max: 100.,
-                        unit: "%",
-                        get: |s| s.prefs.guide_percent as f64,
-                        set: |s, v| s.prefs.guide_percent = v as u32,
-                    },
-                ))
-                .child(label(format!("{}%", p.guide_percent), 13., WHITE).w(42.)),
-        )
+        .child(grid([tempo, pattern, duration, offset]))
+        .child(grid([click, guide, sound, sense]));
+    // Without a saved calibration there is nothing to choose.
+    if p.automatic || !p.profiles.is_empty() {
+        let mut calibration = line()
+            .child(label(tr(M::Offset), 13., GRAY))
+            .child(button(
+                "manual-offset",
+                tr(M::Manual),
+                !p.automatic,
+                enabled,
+                |s| s.prefs.automatic = false,
+            ))
+            .child(button(
+                "profiles",
+                tr(M::Profiles),
+                p.automatic,
+                enabled && !p.profiles.is_empty(),
+                |s| s.prefs.automatic = true,
+            ));
+        if p.automatic {
+            if let Some(ms) = s
+                .trace
+                .timing
+                .applied
+                .get()
+                .filter(|_| s.session.is_some() || s.done)
+            {
+                calibration = calibration.child(if s.trace.timing.matched.load(Relaxed) {
+                    label(lang.decimal(format!("{ms:+.2} ms")), 14., LIME)
+                } else {
+                    label(tr(M::NoProfile), 14., LATE)
+                });
+            } else if let Some(last) = p.profiles.last() {
+                calibration = calibration.child(label(
+                    lang.decimal(format!("{} · {:+.2} ms", tr(M::LastSaved), last.ms)),
+                    14.,
+                    GRAY,
+                ));
+            }
+        }
+        panel = panel.child(calibration);
+    }
+    panel
 }
 // Each half-period is one event. Both cursors pass the same vertical line
 // on every quarter, including the first beat of the count-in.
@@ -651,7 +884,13 @@ fn oscillators(s: &App, w: f32) -> El {
                 |s| s.prefs.show_guide = !s.prefs.show_guide,
             )
             .w(159.),
-        );
+        )
+        .child(space())
+        .child(label(
+            format!("{} {}", 4 * PATTERNS[s.prefs.pattern].1, tr(M::PerBar)),
+            12.,
+            GRAY,
+        ));
     let count = s.prefs.show_click as usize + s.prefs.show_guide as usize;
     if count == 0 {
         return switches;
@@ -690,7 +929,13 @@ fn oscillators(s: &App, w: f32) -> El {
         let x = mid + amplitude * phase;
         panel = panel
             .child(label(name, 13., tint).absolute(14., y - 8.))
-            .child(label(detail, 13., GRAY).absolute(w - 94., y - 8.))
+            .child(
+                col()
+                    .w(116.)
+                    .items_end()
+                    .absolute(w - 130., y - 8.)
+                    .child(label(detail, 13., GRAY)),
+            )
             .child(
                 el().size(2. * reach, 2.)
                     .absolute(mid - reach, y - 1.)
@@ -744,43 +989,10 @@ fn cursors_cross_on_the_grid() {
         }
     }
 }
-fn dashboard(s: &App, enabled: bool) -> El {
+/// Panels to show on the left, tools on the right.
+fn toolbar(s: &App, enabled: bool) -> El {
     let p = &s.prefs;
     let tr = |k| p.language.text(k);
-    let n = s.scored_notes();
-    let [score, good, ..] = s.engine.result_until(n);
-    let value = if score.is_finite() {
-        format!("{score:.0}%")
-    } else {
-        "—".to_string()
-    };
-    let bar = if p.continuous {
-        tr(M::Window16)
-    } else {
-        tr(M::Fixed16)
-    };
-    let mode = line()
-        .child(button(
-            "duration-16",
-            tr(M::Fixed16),
-            !p.continuous,
-            enabled,
-            |s| s.prefs.continuous = false,
-        ))
-        .child(button(
-            "duration-loop",
-            tr(M::Continuous),
-            p.continuous,
-            enabled,
-            |s| s.prefs.continuous = true,
-        ))
-        .child(button("tuner", tr(M::Tuner), false, enabled, |s| {
-            s.menu = false;
-            s.languages = false;
-            s.output_menu = false;
-            s.tuning = true;
-            s.preview_input();
-        }));
     let fold = |hidden| {
         Some(if hidden {
             Icon::CaretRight
@@ -788,18 +1000,15 @@ fn dashboard(s: &App, enabled: bool) -> El {
             Icon::CaretDown
         })
     };
-    let sections = line()
+    line()
+        .w_full()
         .child(action(
-            "toggle-input",
-            tr(M::Input),
-            fold(p.hide_input),
+            "toggle-history",
+            tr(M::History),
+            fold(p.hide_history),
             false,
             true,
-            |s| {
-                s.prefs.hide_input = !s.prefs.hide_input;
-                s.menu = false;
-                s.output_menu = false;
-            },
+            |s| s.prefs.hide_history = !s.prefs.hide_history,
         ))
         .child(action(
             "toggle-controls",
@@ -810,36 +1019,49 @@ fn dashboard(s: &App, enabled: bool) -> El {
             |s| s.prefs.hide_controls = !s.prefs.hide_controls,
         ))
         .child(action(
-            "toggle-history",
-            tr(M::History),
-            fold(p.hide_history),
+            "toggle-input",
+            tr(M::Audio),
+            fold(p.hide_input),
             false,
             true,
-            |s| s.prefs.hide_history = !s.prefs.hide_history,
-        ));
-    let compact = p.hide_input && p.hide_controls;
-    line()
-        .w_full()
-        .fill(PANEL)
-        .padding(14.)
-        .radius(16.)
-        .child(col().gap(8.).child(mode).child(sections))
+            |s| {
+                s.prefs.hide_input = !s.prefs.hide_input;
+                s.menu = false;
+                s.output_menu = false;
+            },
+        ))
         .child(space())
-        .child(
-            col()
-                .gap(5.)
-                .child(line().gap(5.).child(Icon::Pick.view(false)).child(label(
-                    tr(M::Accuracy),
-                    14.,
-                    WHITE,
-                )))
-                .child(label(
-                    format!("{bar} · {good}/{}", s.engine.eligible_until(n)),
-                    13.,
-                    GRAY,
-                )),
-        )
-        .child(label(value, if compact { 68. } else { 50. }, LIME).key("score"))
+        .child(action(
+            "guided",
+            tr(M::Guided),
+            Some(Icon::ClipboardText),
+            false,
+            enabled,
+            |s| {
+                s.menu = false;
+                s.output_menu = false;
+                s.languages = false;
+                s.practice.catalogue = true;
+            },
+        ))
+        .child(button("calibrate", tr(M::Calibrate), false, enabled, |s| {
+            s.preview = None;
+            s.menu = false;
+            s.output_menu = false;
+            s.languages = false;
+            s.status = if s.done { M::Results } else { M::Ready };
+            s.cal = crate::calibration::Dialog {
+                open: true,
+                ..Default::default()
+            };
+        }))
+        .child(button("tuner", tr(M::Tuner), false, enabled, |s| {
+            s.menu = false;
+            s.languages = false;
+            s.output_menu = false;
+            s.tuning = true;
+            s.preview_input();
+        }))
 }
 fn tuner_dialog(s: &App) -> El {
     let tr = |k| s.prefs.language.text(k);
@@ -958,7 +1180,7 @@ fn tuner_dialog(s: &App) -> El {
 fn results(s: &App, width: f32) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
-    let w = width - 40.;
+    let w = width - 32.;
     let range = s.engine.display_range() as f32;
     let limit = s.engine.limit() as f32;
     let color = |d: f32| {
@@ -1015,17 +1237,17 @@ fn results(s: &App, width: f32) -> El {
             LINE
         }));
     }
-    let mut scale = el().size(w, 48.).child(
-        el().size(w * limit / range, 48.)
+    let mut scale = el().size(w, 38.).child(
+        el().size(w * limit / range, 38.)
             .absolute(w * (1. - limit / range) / 2., 0.)
             .fill(LIME.alpha(0.10))
             .radius(5.),
     );
     for i in 0..=20 {
-        let h = if i % 5 == 0 { 34. } else { 14. };
+        let h = if i % 5 == 0 { 28. } else { 12. };
         scale = scale.child(
             el().size(1., h)
-                .absolute((w - 1.) * i as f32 / 20., 24. - h / 2.)
+                .absolute((w - 1.) * i as f32 / 20., 19. - h / 2.)
                 .fill(if i == 10 { LIME } else { LINE }),
         );
     }
@@ -1035,19 +1257,19 @@ fn results(s: &App, width: f32) -> El {
             el().size(16., 16.)
                 .radius(8.)
                 .fill(color(d))
-                .absolute(x - 8., 16.),
+                .absolute(x - 8., 11.),
         )
     }
     let mut chart = el()
-        .size(w, 70.)
+        .size(w, 60.)
         .fill(BG)
         .radius(7.)
         .child(
-            el().size(w, 62. * limit / range)
-                .absolute(0., 35. - 31. * limit / range)
+            el().size(w, 52. * limit / range)
+                .absolute(0., 30. - 26. * limit / range)
                 .fill(LIME.alpha(0.08)),
         )
-        .child(el().size(w, 1.).fill(LINE).absolute(0., 35.));
+        .child(el().size(w, 1.).fill(LINE).absolute(0., 30.));
     let per_bar = s.engine.notes.len() / 16;
     let shift = s.rolling.first % per_bar;
     for i in 1..=16 {
@@ -1056,7 +1278,7 @@ fn results(s: &App, width: f32) -> El {
             break;
         }
         chart = chart.child(
-            el().size(1., 70.)
+            el().size(1., 60.)
                 .fill(CTRL)
                 .absolute(w * index as f32 / s.engine.notes.len() as f32, 0.),
         );
@@ -1072,31 +1294,27 @@ fn results(s: &App, width: f32) -> El {
     for (i, &hit) in s.engine.notes.iter().enumerate() {
         let f = (i as f32 + 0.5) / s.engine.notes.len() as f32;
         if s.engine.excluded(i) {
-            chart = chart.child(el().size(2., 16.).absolute(f * w, 27.).fill(GRAY));
+            chart = chart.child(el().size(2., 16.).absolute(f * w, 22.).fill(GRAY));
         } else if hit.is_finite() {
             chart = chart.child(
                 el().size(5., 5.)
                     .radius(2.5)
                     .absolute(
                         f * w - 2.5,
-                        32.5 - 30. * (hit as f32 / range).clamp(-1., 1.),
+                        27.5 - 25. * (hit as f32 / range).clamp(-1., 1.),
                     )
                     .fill(color(hit as f32)),
             );
         } else if f < progress {
-            chart = chart.child(el().size(1.5, 9.).absolute(f * w, 31.).fill(LATE));
+            chart = chart.child(el().size(1.5, 9.).absolute(f * w, 25.5).fill(LATE));
         }
     }
     if s.session.is_some() {
-        chart = chart.child(el().size(1., 70.).absolute(w * progress, 0.).fill(WHITE))
+        chart = chart.child(el().size(1., 60.).absolute(w * progress, 0.).fill(WHITE))
     }
-    let [_, good, missing, extra, mean] = s.engine.result_until(scored);
-    let mut stats = line().justify_between();
-    for (i, (name, value)) in [
-        (
-            tr(M::OnTime),
-            format!("{good} / {}", s.engine.eligible_until(scored)),
-        ),
+    let [score, good, missing, extra, mean] = s.engine.result_until(scored);
+    let mut stats = line().gap(28.);
+    for (name, value) in [
         (tr(M::Missed), format!("{missing} / {extra}")),
         (
             tr(M::Mean),
@@ -1106,14 +1324,11 @@ fn results(s: &App, width: f32) -> El {
                 "—".into()
             },
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        stats = stats.child(col().gap(4.).child(label(name, 13., GRAY)).child(label(
+    ] {
+        stats = stats.child(line().child(label(name, 13., GRAY)).child(label(
             if scored > 0 { &value } else { "—" },
-            23.,
-            if i == 0 { LIME } else { WHITE },
+            18.,
+            WHITE,
         )));
     }
     let (value, hint, tint) = if !d.is_finite() {
@@ -1141,9 +1356,12 @@ fn results(s: &App, width: f32) -> El {
             color(d),
         )
     };
+    // With the other panels closed the score is readable from a distance.
+    let compact = s.prefs.hide_input && s.prefs.hide_controls;
+    let side = 190.;
     let main = col()
         .w_full()
-        .padding(20.)
+        .padding(16.)
         .radius(18.)
         .fill(PANEL)
         .gap(6.)
@@ -1151,11 +1369,57 @@ fn results(s: &App, width: f32) -> El {
         .child(beats)
         .child(oscillators(s, w))
         .child(
-            col()
-                .items_center()
+            line()
                 .w_full()
-                .child(label(value, 34., tint))
-                .child(label(hint, 13., GRAY)),
+                .child(
+                    col()
+                        .w(side)
+                        .child(line().gap(5.).child(Icon::Pick.view(false)).child(label(
+                            tr(M::Accuracy),
+                            13.,
+                            GRAY,
+                        )))
+                        .child(
+                            label(
+                                if score.is_finite() {
+                                    format!("{score:.0}%")
+                                } else {
+                                    "—".into()
+                                },
+                                if compact { 68. } else { 38. },
+                                LIME,
+                            )
+                            .key("score"),
+                        ),
+                )
+                .child(
+                    col()
+                        .grow(1.)
+                        .items_center()
+                        .child(label(value, 34., tint))
+                        .child(label(hint, 13., GRAY)),
+                )
+                .child(
+                    col()
+                        .w(side)
+                        .items_end()
+                        .gap(2.)
+                        .child(label(tr(M::OnTime), 13., GRAY))
+                        .child(label(
+                            format!("{good} / {}", s.engine.eligible_until(scored)),
+                            23.,
+                            WHITE,
+                        ))
+                        .child(label(
+                            tr(if s.prefs.continuous {
+                                M::Window16
+                            } else {
+                                M::Fixed16
+                            }),
+                            12.,
+                            GRAY,
+                        )),
+                ),
         )
         .child(scale)
         .child(
@@ -1605,10 +1869,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let tr = |key| lang.text(key);
     let w = (cx.window_size().0 - 48.).clamp(752., 1060.);
     let active = s.session.is_some();
-    let ready = !s.waiting && !s.preview_wait && s.scan.is_none();
+    let ready = !s.waiting && !s.preview_wait && s.scan.is_none() && !s.practice.active();
     #[cfg(target_os = "linux")]
     let ready = ready && s.jack_scan.is_none();
-    let mut body = col().w(w).gap(10.).pt(25.).pb(14.).child(
+    let mut body = col().w(w).gap(9.).pt(16.).pb(10.).child(
         line()
             .child(el().key("logo").size(36., 36.).pixels(&s.logo))
             .child(label("Plettro", 27., LIME))
@@ -1696,7 +1960,12 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
         body = body.child(choices);
     }
-    body = body.child(dashboard(s, !active && ready));
+    body = body
+        .child(toolbar(s, !active && ready))
+        .child(results(s, w));
+    if !s.prefs.hide_controls {
+        body = body.child(controls(s, w, !active && ready));
+    }
     #[cfg(target_os = "linux")]
     if !s.prefs.hide_input {
         body = body.child(
@@ -1728,10 +1997,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         let input = input_panel(s, w, !active && ready);
         body = body.child(input);
     }
-    if !s.prefs.hide_controls {
-        body = body.child(controls(s, !active && ready));
-    }
-    body = body.child(results(s, w));
     if s.save_error {
         body = body.child(label(tr(M::SaveError), 13., LATE))
     }
@@ -1753,6 +2018,10 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         root.child(report_dialog(s, report))
     } else if s.credits {
         root.child(credits_dialog(s))
+    } else if s.practice.catalogue {
+        root.child(practice::catalogue(s, cx.window_size().1))
+    } else if let Some(menu) = device_menu(s).filter(|_| !active && ready && !s.prefs.hide_input) {
+        root.child(menu)
     } else {
         root
     }
@@ -1767,7 +2036,7 @@ fn rune_controls_update_exercise_and_levels() {
     let mut rt = Runtime::new(
         state,
         view,
-        (800., 780.),
+        (800., 900.),
         Env {
             system_dark: true,
             scale: 2.,
@@ -1782,10 +2051,10 @@ fn rune_controls_update_exercise_and_levels() {
         "clean",
         "sense-0",
         "offset-minus",
-        "source",
+        "output",
     ] {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-        assert!((0. ..800.).contains(&x) && (0. ..780.).contains(&y));
+        assert!((0. ..800.).contains(&x) && (0. ..900.).contains(&y));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1. / 60.);
@@ -1797,7 +2066,15 @@ fn rune_controls_update_exercise_and_levels() {
     assert!(!rt.state.prefs.gain);
     assert_eq!(rt.state.prefs.sense, 0);
     assert_eq!(rt.state.prefs.offset, -1.);
-    assert!(rt.state.menu);
+    assert!(rt.state.output_menu);
+    // The list covers the page until it is dismissed.
+    assert!(rt.find("device-menu").is_some());
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: Default::default(),
+    });
+    rt.frame(1.);
+    assert!(!rt.state.output_menu && rt.find("device-menu").is_none());
 }
 
 #[test]
@@ -1810,7 +2087,7 @@ fn independent_visual_switches() {
     let mut rt = Runtime::new(
         state,
         view,
-        (800., 780.),
+        (800., 900.),
         Env {
             system_dark: true,
             scale: 2.,
@@ -1864,7 +2141,7 @@ fn switch_languages_without_resetting_results() {
     let mut rt = Runtime::new(
         state,
         view,
-        (800., 780.),
+        (800., 900.),
         Env {
             system_dark: true,
             scale: 2.,
@@ -1893,7 +2170,7 @@ fn switch_languages_without_resetting_results() {
         ] {
             let (x, y) = rt.find(key).unwrap();
             assert!(
-                (0. ..800.).contains(&x) && (0. ..780.).contains(&y),
+                (0. ..800.).contains(&x) && (0. ..900.).contains(&y),
                 "{lang:?} {key}"
             );
         }
@@ -1914,7 +2191,7 @@ fn credits_open_and_close() {
                 ..App::default()
             },
             view,
-            (800., 780.),
+            (800., 900.),
             Env {
                 system_dark: true,
                 scale: 2.,
@@ -2037,7 +2314,7 @@ fn guided_calibration_requires_verified_measurement() {
     rt.frame(0.);
     let press = |rt: &mut rune::Runtime<App>, key: &str| {
         let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key}"));
-        assert!(x > 0. && y > 0. && x < 800. && y < 570., "{key} {x} {y}");
+        assert!(x > 0. && y > 0. && x < 800. && y < 900., "{key} {x} {y}");
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(0.02);
@@ -2073,7 +2350,7 @@ fn guided_calibration_requires_verified_measurement() {
     let mut rt = rune::Runtime::new(
         state,
         view,
-        (800., 570.),
+        (800., 900.),
         rune::Env {
             system_dark: true,
             scale: 1.,
@@ -2111,7 +2388,7 @@ fn continuous_dashboard_and_tuner() {
             "credits",
             "language",
             "diagnostics",
-            "duration-16",
+            "calibrate",
             "score",
         ] {
             let (x, y) = rt.find(key).unwrap();
@@ -2121,7 +2398,6 @@ fn continuous_dashboard_and_tuner() {
             );
         }
         for key in [
-            "duration-loop",
             "toggle-input",
             "toggle-controls",
             "toggle-history",
@@ -2139,8 +2415,7 @@ fn continuous_dashboard_and_tuner() {
             assert_eq!(rt.state.tuning, key == "tuner");
         }
         assert!(
-            rt.state.prefs.continuous
-                && rt.state.prefs.hide_input
+            rt.state.prefs.hide_input
                 && rt.state.prefs.hide_controls
                 && rt.state.prefs.hide_history
         );
@@ -2247,4 +2522,104 @@ fn sliders_work_from_keyboard_and_assistive_technology() {
     rt.accessibility_action("guide-slider", Action::Increment, None);
     rt.frame(1. / 60.);
     assert_eq!(rt.state.prefs.guide_percent, before);
+}
+
+/// Nothing may get lost when controls move: each one is there, in the window
+/// and does its job, in every language.
+#[test]
+fn every_control_is_reachable_in_every_language() {
+    for language in Language::ALL {
+        let mut state = App::default();
+        state.prefs = super::Preferences {
+            language,
+            offset: 12.5,
+            guide: true,
+            pattern: 2,
+            ..Default::default()
+        };
+        state.reset();
+        let mut rt = rune::Runtime::new(state, view, (800., 960.), rune::Env::new(true, 1.));
+        rt.frame(0.);
+        for key in [
+            "diagnostics",
+            "credits",
+            "language",
+            "start",
+            "toggle-history",
+            "toggle-controls",
+            "toggle-input",
+            "calibrate",
+            "tuner",
+            "show-click",
+            "show-guide",
+            "score",
+            "tempo-minus",
+            "tempo-plus",
+            "tempo-slider",
+            "pattern-minus",
+            "pattern-plus",
+            "pattern-0",
+            "pattern-4",
+            "duration-minus",
+            "duration-plus",
+            "duration-16",
+            "duration-loop",
+            "offset-minus",
+            "offset-plus",
+            "offset-slider",
+            "reset-offset",
+            "click-minus",
+            "click-plus",
+            "click-slider",
+            "guide",
+            "guide-minus",
+            "guide-plus",
+            "guide-slider",
+            "sound-minus",
+            "sound-plus",
+            "clean",
+            "distorted",
+            "sense-minus",
+            "sense-plus",
+            "sense-0",
+            "sense-1",
+            "sense-2",
+            "refresh",
+            "channel-minus",
+            "channel-plus",
+            "output",
+            "source",
+            "preview",
+        ] {
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{language:?} {key}"));
+            assert!(
+                x > 0. && x < 800. && y > 0. && y < 960.,
+                "{language:?} {key} {x} {y}"
+            );
+        }
+        let mut press = |key: &str| {
+            let (x, y) = rt.find(key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.02);
+            rt.state.prefs.clone()
+        };
+        assert_eq!(press("reset-offset").offset, 0.);
+        assert_eq!(press("pattern-plus").pattern, 3);
+        assert_eq!(press("pattern-0").pattern, 0);
+        assert_eq!(press("pattern-minus").pattern, 0);
+        assert!(press("duration-plus").continuous);
+        assert!(!press("duration-16").continuous);
+        assert!(press("duration-loop").continuous);
+        assert!(!press("sound-minus").gain);
+        assert!(press("distorted").gain);
+        // More sensitivity is the lower index.
+        assert_eq!(press("sense-plus").sense, 0);
+        assert_eq!(press("sense-minus").sense, 1);
+        assert_eq!(press("sense-2").sense, 2);
+        assert_eq!(press("click-plus").click_percent, 75);
+        assert_eq!(press("guide-minus").guide_percent, 55);
+        assert!(!press("guide").guide);
+        assert_eq!(press("guide-minus").guide_percent, 55);
+    }
 }

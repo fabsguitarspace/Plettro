@@ -4,6 +4,10 @@ pub fn swing(beat: f64, division: usize) -> f32 {
 pub const DIVISIONS: [usize; 5] = [1, 2, 4, 3, 6];
 pub mod metronome;
 pub mod picking;
+/// How far from the grid an attack is still on time, in milliseconds.
+pub fn tolerance(step: f64) -> f64 {
+    25.0_f64.min(step * 0.2)
+}
 #[derive(Default)]
 pub struct Engine {
     pub notes: Vec<f64>,
@@ -50,7 +54,7 @@ impl Engine {
         (self.step / 2.).min(150.)
     }
     pub fn limit(&self) -> f64 {
-        25.0_f64.min(self.step * 0.2)
+        tolerance(self.step)
     }
     pub fn excluded(&self, i: usize) -> bool {
         self.excluded[i]

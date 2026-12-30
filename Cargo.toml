@@ -27,3 +27,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958
 [target.'cfg(target_os = "linux")'.dependencies]
 jack = "0.13.5"
 rune = { git = "https://github.com/anomalyco/rune", rev = "fe9b5cfd5409a32d66958d3ecad4645197ae2c75", default-features = false, features = ["desktop-shell","accessibility","direct-vulkan","x11","wgsl-compiler","headless","png","embedded-fonts","text-full","cpu-boot","json"] }
+
+# The tests synthesize and analyse minutes of guitar.
+[profile.test.package.plettro]
+opt-level = 2
