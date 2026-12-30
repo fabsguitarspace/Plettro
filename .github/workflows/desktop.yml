@@ -1,30 +1,69 @@
 name: Desktop
 on:
   push:
-    branches: [jack]
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      asio:
+        description: Build Windows with the Steinberg ASIO SDK
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
   package:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            name: Linux-x64
+          - os: windows-2022
+            name: Windows-x64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Install Linux build tools
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y python3 desktop-file-utils dpkg-dev binutils jackd2 libjack-jackd2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y desktop-file-utils dpkg-dev jackd2 libjack-jackd2-dev libasound2-dev libxkbcommon-dev libwayland-dev libvulkan-dev libx11-dev libx11-xcb-dev libxcb1-dev libxkbcommon-x11-dev xvfb xauth mesa-vulkan-drivers x11-utils
+      - name: Configure ASIO SDK
+        if: runner.os == 'Windows' && (github.event_name == 'push' || inputs.asio)
+        shell: pwsh
+        run: |
+          $zip = "$env:RUNNER_TEMP\asio.zip"
+          Invoke-WebRequest https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.5_2026-12-10.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'ef5c3d2d6ce0ee83adfd90dad9fc1c77a7e0e82e46218312ff610919503d8da6') { throw 'SDK checksum mismatch' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\sdk"
+          $sdk = "$env:RUNNER_TEMP\sdk\ASIOSDK"
+          "CPAL_ASIO_DIR=$sdk" >> $env:GITHUB_ENV
+          "CXXFLAGS=/I$sdk" >> $env:GITHUB_ENV
+          # bindgen uses shell-style escaping even on Windows.
+          $include = $sdk.Replace('\', '/')
+          "BINDGEN_EXTRA_CLANG_ARGS=-I$include" >> $env:GITHUB_ENV
+          "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+      - name: Build and test Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          options=()
+          if [[ -n "${CPAL_ASIO_DIR:-}" ]]; then options+=(--features asio); fi
+          cargo build --release --locked "${options[@]}"
+          cargo test --release --locked "${options[@]}"
+          cp target/release/plettro.exe Plettro.exe
       - name: Build and test Linux
+        if: runner.os == 'Linux'
         run: |
           cargo build --release --locked
           cargo test --release --locked
-          ./packaging/build-deb.py
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-          echo "DEB=plettro_${version}_amd64.deb" >> "$GITHUB_ENV"
-          dpkg-deb -x "dist/plettro_${version}_amd64.deb" target/package
+          tar -czf Plettro-Linux-x64.tar.gz -C target/release plettro
+          python3 packaging/build-deb.py
+          dpkg-deb -x dist/*.deb target/package
       - name: Test JACK routing
+        if: runner.os == 'Linux'
         env:
           JACK_DEFAULT_SERVER: plettro_test_ci
         run: |
@@ -38,6 +77,7 @@ jobs:
           jack_lsp
           cargo test --release --locked jack_routing_matrix -- --ignored
       - name: Smoke test Linux window
+        if: runner.os == 'Linux'
         run: |
           xvfb-run -a bash -ec '
             target/package/usr/bin/plettro &
@@ -49,11 +89,31 @@ jobs:
               sleep 1
             done
             exit 1'
+      - name: Smoke test Windows window
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $app = Start-Process .\Plettro.exe -PassThru
+          try {
+            for ($i=0; $i -lt 30; $i++) {
+              Start-Sleep 1
+              $app.Refresh()
+              if ($app.HasExited) { throw "Plettro exited: $($app.ExitCode)" }
+              if ($app.MainWindowTitle -eq "Plettro") { break }
+            }
+            if ($app.MainWindowTitle -ne "Plettro") { throw "Missing window" }
+          } finally {
+            if (!$app.HasExited) { $app.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: Plettro-Debian-amd64
+          path: dist/*.deb*
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: Plettro-Linux-x64
-          path: |
-            dist/${{ env.DEB }}
-            dist/${{ env.DEB }}.sha256
+          name: Plettro-${{ matrix.name }}
+          path: ${{ runner.os == 'Windows' && 'Plettro.exe' || 'Plettro-Linux-x64.tar.gz' }}
           if-no-files-found: error
           retention-days: 7

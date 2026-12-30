@@ -1,12 +1,36 @@
-mod devices;
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod i18n;
 use i18n::Message as M;
 mod preferences;
 use preferences::Preferences;
 mod audio;
-mod meter;
-mod picking;
+mod calibration;
+#[cfg(target_os = "linux")]
+mod devices;
+mod diagnostics;
+#[cfg(target_os = "linux")]
+mod jack_app;
+#[cfg(target_os = "linux")]
 mod routing;
+mod tuner;
+mod updates;
+use diagnostics::Trace;
+mod meter;
+#[cfg(target_os = "macos")]
+mod permission;
+#[cfg(not(target_os = "macos"))]
+mod permission {
+    #[allow(dead_code)]
+    pub enum Access {
+        Ready,
+        Waiting,
+        Denied,
+    }
+    pub fn microphone() -> Access {
+        Access::Ready
+    }
+}
+mod picking;
 use audio::Session;
 
 mod ui;
@@ -22,71 +46,120 @@ const PATTERNS: [(M, usize); 5] = [
     (M::Sextuplet, 6),
 ];
 struct App {
-    running: Arc<AtomicBool>,
+    cal: calibration::Dialog,
+    #[cfg(target_os = "linux")]
     routing: bool,
-    outputs: bool,
-    page: usize,
+    #[cfg(target_os = "linux")]
     route_error: bool,
-    languages: bool,
-    credits: bool,
-    logo: rune::Pixels,
+    #[cfg(target_os = "linux")]
+    page: usize,
+    #[cfg(target_os = "linux")]
+    routing_outputs: bool,
+    #[cfg(target_os = "linux")]
     router: Option<routing::Router>,
-    scan: Option<std::sync::mpsc::Receiver<Option<routing::Router>>>,
+    #[cfg(target_os = "linux")]
+    jack_scan: Option<std::sync::mpsc::Receiver<Option<routing::Router>>>,
+
+    running: Arc<AtomicBool>,
+    monitor_jack: Arc<AtomicBool>,
+    menu: bool,
+    languages: bool,
+    updates: updates::State,
+    credits: bool,
+    trace: Arc<Trace>,
+    report: Option<String>,
+    copy_ok: Option<bool>,
+    logo: rune::Pixels,
+    channels: usize,
+    waiting: bool,
+    outputs: audio::Outputs,
+    output_menu: bool,
+    devices: audio::Inputs,
+    scan: Option<std::sync::mpsc::Receiver<(audio::Inputs, audio::Outputs)>>,
+    device: usize,
     prefs: Preferences,
     save_error: bool,
     session: Option<Session>,
+    rolling: plettro::Rolling,
     engine: Engine,
     last: f64,
-    count: usize,
     status: M,
     beat: f64,
     done: bool,
     meter: meter::Meter,
-    preview: Option<Session>,
+    preview: Option<audio::Preview>,
+    tuning: bool,
+    preview_wait: bool,
 }
 impl Default for App {
     fn default() -> Self {
+        let devices = Vec::new();
+        let mut prefs = Preferences::load();
+        let device = prefs.select(&devices);
         let mut app = Self {
+            cal: Default::default(),
             running: Default::default(),
-            routing: false,
-            outputs: false,
-            page: 0,
-            route_error: false,
+            monitor_jack: Default::default(),
+            menu: false,
             languages: false,
+            updates: Default::default(),
+            #[cfg(target_os = "linux")]
+            routing: Default::default(),
+            #[cfg(target_os = "linux")]
+            route_error: Default::default(),
+            #[cfg(target_os = "linux")]
+            page: Default::default(),
+            #[cfg(target_os = "linux")]
+            routing_outputs: Default::default(),
+            #[cfg(target_os = "linux")]
+            router: Default::default(),
+            #[cfg(target_os = "linux")]
+            jack_scan: Default::default(),
             credits: false,
+            trace: Arc::new(Trace::new(&prefs, "idle")),
+            report: None,
+            copy_ok: None,
             logo: {
                 let (w, h, bytes) =
                     rune::image::png_rgba_bytes(include_bytes!("../assets/mark.png"))
                         .expect("Plettro icon");
                 rune::Pixels::from_rgba(w, h, bytes)
             },
-            router: None,
+            channels: 1,
+            waiting: false,
+            outputs: vec![],
+            output_menu: false,
+            devices,
             scan: None,
-            prefs: Preferences::load(),
+            device,
+            prefs,
             save_error: false,
             session: None,
+            rolling: Default::default(),
             engine: Engine::new(90., 2, 0.002),
             last: f64::NAN,
-            count: 0,
             status: M::Ready,
             beat: -5.,
             done: false,
             meter: Default::default(),
             preview: None,
+            tuning: false,
+            preview_wait: false,
         };
+        app.check_channel();
         app.reset();
         app
     }
 }
 impl App {
     fn reset(&mut self) {
+        self.rolling = Default::default();
         self.engine = Engine::new(
             self.prefs.bpm,
             PATTERNS[self.prefs.pattern].1,
             [0.0006, 0.002, 0.007][self.prefs.sense],
         );
         self.last = f64::NAN;
-        self.count = 0;
         self.beat = -5.;
         self.done = false;
         self.meter = Default::default();
@@ -94,35 +167,164 @@ impl App {
     }
     fn preview_input(&mut self) {
         self.preview = None;
+        self.preview_wait = false;
         self.meter = Default::default();
-        if let Some(router) = &self.router {
-            self.preview = Some(router.start(&self.prefs, true));
-            self.status = M::Test;
-        } else {
-            self.status = M::JackOffline;
+        self.trace = Arc::new(Trace::new(&self.prefs, "preview"));
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.start_jack(audio::jack_stream::Mode::Preview {
+                tuning: self.tuning,
+            });
+            return;
+        }
+        let Some((_, (dev, _))) = self.devices.get(self.device) else {
+            self.trace.fail("input.missing", None);
+            self.status = M::NoInputs;
+            return;
+        };
+        match permission::microphone() {
+            permission::Access::Waiting => {
+                self.preview_wait = true;
+                self.status = M::PreviewPermission;
+            }
+            permission::Access::Denied => {
+                self.trace.fail("permission", None);
+                self.status = M::Privacy
+            }
+            permission::Access::Ready => {
+                match audio::Preview::start(
+                    self.trace.clone(),
+                    dev,
+                    self.prefs.channel - 1,
+                    self.prefs.gain,
+                    self.prefs.sense,
+                    self.tuning,
+                ) {
+                    Ok(stream) => {
+                        self.preview = Some(stream);
+                        self.status = M::OpeningInput;
+                    }
+                    Err(e) => {
+                        self.trace.fail("driver.start", None);
+                        eprintln!("Audio: {e}");
+                        self.status = M::AudioError
+                    }
+                }
+            }
         }
     }
     fn toggle(&mut self) {
+        self.output_menu = false;
         self.preview = None;
+        self.preview_wait = false;
         if self.session.take().is_some() {
+            self.done = self.prefs.continuous && self.rolling.closed > 0;
+            self.trace.stopped();
             self.status = M::Stopped;
             self.meter = Default::default();
             return;
         }
         self.reset();
-        if let Some(router) = &self.router {
-            self.session = Some(router.start(&self.prefs, false));
-            self.status = M::CountIn;
-        } else {
-            self.status = M::JackOffline;
+        self.trace = Arc::new(Trace::new(&self.prefs, "exercise"));
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.start_jack(audio::jack_stream::Mode::Exercise);
+            return;
         }
+        let Some((_, (dev, _))) = self.devices.get(self.device) else {
+            self.trace.fail("input.missing", None);
+            self.status = M::NoInputs;
+            return;
+        };
+        self.waiting = false;
+        match permission::microphone() {
+            permission::Access::Waiting => {
+                self.waiting = true;
+                self.status = M::Permission;
+                return;
+            }
+            permission::Access::Denied => {
+                self.trace.fail("permission", None);
+                self.status = M::Privacy;
+                return;
+            }
+            permission::Access::Ready => {}
+        }
+        match self.open_audio(dev, None) {
+            Ok(s) => {
+                self.session = Some(s);
+                self.status = M::Opening
+            }
+            Err(e) => {
+                self.trace.fail("driver.start", None);
+                eprintln!("Audio: {e}");
+                self.status = M::AudioError
+            }
+        }
+    }
+    fn open_audio(
+        &self,
+        dev: &cpal::Device,
+        probe: Option<Arc<calibration::Probe>>,
+    ) -> Result<Session, Box<dyn std::error::Error>> {
+        Session::start(
+            self.trace.clone(),
+            dev,
+            self.prefs.output.clone(),
+            self.prefs.channel - 1,
+            self.prefs.bpm,
+            self.prefs.gain,
+            self.prefs.sense,
+            self.prefs.clone(),
+            probe,
+            self.prefs.click_percent,
+            PATTERNS[self.prefs.pattern].1,
+            if self.prefs.guide {
+                self.prefs.guide_percent
+            } else {
+                0
+            },
+        )
+    }
+    fn scored_notes(&self) -> usize {
+        if self.prefs.continuous {
+            self.rolling.closed.min(self.engine.notes.len())
+        } else if self.done {
+            self.engine.notes.len()
+        } else if let Some(s) = &self.session {
+            (((self.beat * 60000. / self.prefs.bpm
+                - self.effective_ms().max(0.)
+                - s.latency * 1000.
+                - 40.)
+                / self.engine.step
+                + 0.5)
+                .floor() as usize)
+                .min(self.engine.notes.len())
+        } else {
+            0
+        }
+    }
+    fn effective_ms(&self) -> f64 {
+        self.trace
+            .timing
+            .applied
+            .get()
+            .copied()
+            .unwrap_or(self.prefs.offset)
     }
     fn poll(&mut self) {
         let Some(s) = &self.session else { return };
 
-        if s.failed.load(Relaxed) {
+        if s.driver.expired() {
+            self.trace.fail("driver.timeout", None);
+        }
+        let recovering = self.trace.recovering();
+        if self.trace.failed() {
             self.status = M::AudioError;
             self.session = None;
+            return;
+        }
+        if s.driver.opening() {
             return;
         }
         self.status = M::CountIn;
@@ -130,17 +332,50 @@ impl App {
             return;
         };
         self.beat = seconds / s.beat - 4.;
-        for t in s.hits.try_iter() {
-            if t < (-0.15f64).max(-self.engine.step / 2000.) || t >= 64. * s.beat {
+        let continuous = self.prefs.continuous;
+        if continuous && !recovering {
+            let elapsed_ms = (self.beat * s.beat - s.latency) * 1000. - self.effective_ms().max(0.);
+            self.rolling.advance(&mut self.engine, elapsed_ms);
+        }
+        for event in s.hits.try_iter() {
+            let t = match event {
+                audio::Event::Attack(t) => t,
+                audio::Event::Gap { from, to } => {
+                    self.last = if continuous {
+                        self.rolling.gap(&mut self.engine, from * 1000., to * 1000.)
+                    } else {
+                        self.engine.exclude(from * 1000., to * 1000.)
+                    };
+                    self.trace.excluded.store(
+                        (self.engine.notes.len() - self.engine.eligible()) as u32,
+                        Relaxed,
+                    );
+                    continue;
+                }
+            };
+            if t < (-0.15f64).max(-self.engine.step / 2000.) || (!continuous && t >= 64. * s.beat) {
                 continue;
             }
-            self.count += 1;
-            let d = self.engine.hit(t * 1000.);
+
+            let d = if continuous {
+                self.rolling.hit(&mut self.engine, t * 1000.)
+            } else {
+                self.engine.hit(t * 1000.)
+            };
             if d.is_finite() {
                 self.last = d
             }
         }
-        if seconds >= 68. * s.beat + s.offset.max(0.) + 0.12 {
+        if continuous {
+            self.trace.excluded.store(
+                (self.engine.notes.len() - self.engine.eligible()) as u32,
+                Relaxed,
+            );
+        }
+        if !continuous
+            && !recovering
+            && seconds >= 68. * s.beat + (self.effective_ms() / 1000.).max(0.) + s.latency + 0.12
+        {
             self.session = None;
             self.done = true;
             self.status = M::Results;
@@ -150,41 +385,50 @@ impl App {
         }
     }
     fn tick(&mut self, time: f64) {
+        self.updates.poll();
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.poll_jack();
+        }
+        self.poll_calibration();
         if let Some(rx) = &self.scan {
             match rx.try_recv() {
-                Ok(router) => {
-                    self.router = router;
+                Ok((inputs, outputs)) => {
+                    self.outputs = outputs;
+                    self.devices = inputs;
+                    self.device = self.prefs.select(&self.devices);
+                    self.check_channel();
                     self.scan = None;
-                    self.status = if self.router.is_none() {
-                        M::JackOffline
-                    } else if self.done {
-                        M::Results
-                    } else {
-                        M::Ready
-                    };
+                    if !self.done {
+                        self.status = M::Ready
+                    }
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.scan = None;
-                    self.status = M::JackOffline
+                    self.status = M::ScanError
                 }
                 _ => {}
             }
         }
-        if let Some(r) = &mut self.router {
-            if r.lost() {
-                self.preview = None;
-                self.session = None;
-                self.router = None;
-                self.status = M::JackOffline;
-            } else if r.changed() {
-                let rate = r.rate;
-                r.restore(&self.prefs.links);
-                if rate != r.rate && (self.session.is_some() || self.preview.is_some()) {
-                    self.session = None;
-                    self.preview = None;
-                    self.status = M::Stopped;
-                }
-            }
+        if self.waiting {
+            self.toggle();
+        }
+        if self.preview.is_some() {
+            self.trace.recovering();
+        }
+        if self.preview_wait {
+            self.preview_input();
+        }
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|p| self.trace.failed() || p.driver.expired())
+        {
+            self.trace.fail("preview.timeout", None);
+            self.preview = None;
+            self.status = M::InputError;
+        } else if self.preview.as_ref().is_some_and(|p| !p.driver.opening()) {
+            self.status = M::Test;
         }
         if let Some(peak) = self
             .preview
@@ -200,9 +444,9 @@ impl App {
 }
 impl App {
     fn refresh(&mut self) {
-        self.route_error = false;
-        if let Some(r) = &mut self.router {
-            r.restore(&self.prefs.links);
+        #[cfg(target_os = "linux")]
+        if self.prefs.jack {
+            self.refresh_jack();
             return;
         }
         if self.scan.is_some() {
@@ -210,67 +454,45 @@ impl App {
         }
         let (send, recv) = std::sync::mpsc::channel();
         self.scan = Some(recv);
-        let saved = self.prefs.links.clone();
+        self.output_menu = false;
+        self.menu = false;
+        self.preview = None;
+        let asio = self.prefs.use_asio();
         std::thread::spawn(move || {
-            let router = routing::Router::open(saved)
-                .map_err(|e| eprintln!("JACK: {e}"))
-                .ok();
-            let _ = send.send(router);
+            let _ = send.send((audio::devices(asio), audio::outputs(asio)));
         });
         self.sync_clock();
     }
-    fn connect(&mut self, routes: &[(usize, String)], on: bool) {
-        let Some(router) = &mut self.router else {
-            return;
-        };
-        self.route_error = false;
-        let mut applied = Vec::new();
-        for (i, peer) in routes {
-            if !router.available(*i, peer) || router.links[*i].contains(peer) == on {
-                continue;
-            }
-            if let Err(e) = router.set(*i, peer, on) {
-                eprintln!("Routing: {e}");
-                self.route_error = true;
-                break;
-            }
-            applied.push((*i, peer));
-        }
-        if !applied.is_empty() {
-            router.read();
-            self.route_error |= applied
-                .iter()
-                .any(|(i, name)| router.links[*i].contains(name) != on);
-        }
-        if self.route_error {
-            for (i, peer) in applied {
-                if let Err(e) = router.set(i, peer, !on) {
-                    eprintln!("Routing rollback: {e}");
-                }
-            }
-            router.read();
-            return;
-        }
-        for (i, peer) in routes {
-            let links = &mut self.prefs.links[*i];
-            links.retain(|name| name != peer);
-            if on {
-                links.push(peer.clone());
+    fn check_channel(&mut self) {
+        if let Some((_, (_, channels))) = self.devices.get(self.device) {
+            self.channels = *channels;
+            if self.prefs.channel > self.channels {
+                self.prefs.channel = 1;
             }
         }
-        router.update_devices(&self.prefs.links);
     }
     fn sync_clock(&self) {
+        self.monitor_jack.store(self.prefs.use_jack(), Relaxed);
         self.running.store(
-            self.scan.is_some() || self.session.is_some() || self.preview.is_some(),
+            self.cal.busy()
+                || self.updates.checking()
+                || self.scan.is_some()
+                || self.session.is_some()
+                || self.preview.is_some()
+                || self.waiting
+                || self.preview_wait,
             Relaxed,
         );
     }
     fn change(&mut self, apply: impl FnOnce(&mut App)) {
         let old = self.prefs.clone();
+        let device = self.device;
         apply(self);
         if self.prefs != old {
-            if old.pattern != self.prefs.pattern || old.bpm != self.prefs.bpm {
+            if old.continuous != self.prefs.continuous
+                || old.pattern != self.prefs.pattern
+                || old.bpm != self.prefs.bpm
+            {
                 self.reset()
             }
             if let Some(s) = &self.session {
@@ -288,7 +510,12 @@ impl App {
                 self.save_error = self.prefs.save().is_err();
             }
         }
-        if self.preview.is_some() && (old.gain != self.prefs.gain || old.sense != self.prefs.sense)
+        if self.preview.is_some()
+            && (device != self.device
+                || old.input != self.prefs.input
+                || old.channel != self.prefs.channel
+                || old.gain != self.prefs.gain
+                || old.sense != self.prefs.sense)
         {
             self.preview_input();
         }
@@ -296,8 +523,14 @@ impl App {
     }
 }
 fn setup(app: &mut App, wake: rune::Waker) {
-    app.routing = std::env::args_os().any(|arg| arg == "--routing");
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().any(|a| a == "--routing") {
+        app.prefs.jack = true;
+        app.routing = true;
+    }
+    app.updates.start();
     app.refresh();
+    let monitor = app.monitor_jack.clone();
     let weak = Arc::downgrade(&app.running);
     std::thread::spawn(move || {
         while let Some(flag) = weak.upgrade() {
@@ -306,9 +539,11 @@ fn setup(app: &mut App, wake: rune::Waker) {
             std::thread::sleep(std::time::Duration::from_millis(if active {
                 8
             } else {
-                300
+                80
             }));
-            wake();
+            if active || monitor.load(Relaxed) {
+                wake();
+            }
         }
     });
 }
@@ -317,19 +552,13 @@ fn main() {
         min_size: Some((800., 570.)),
         setup: Some(setup),
         poll: Some(|s: &mut App, time, tx| {
-            if !s.running.load(Relaxed)
-                && !s.router.as_ref().is_some_and(|r| r.lost() || r.changed())
-            {
+            if !s.running.load(Relaxed) && !s.monitor_jack.load(Relaxed) {
                 return false;
             }
-            let previous = s.status;
-            let redraw = !s.routing
-                || s.scan.is_some()
-                || s.router.as_ref().is_some_and(|r| r.lost() || r.changed());
             s.tick(time);
             s.sync_clock();
             tx.instant();
-            redraw || s.status != previous
+            true
         }),
         ..rune::AppSpec::new("Plettro", (902., 862.), App::default, ui::view)
     });

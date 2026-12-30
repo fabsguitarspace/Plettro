@@ -1,11 +1,12 @@
-#[cfg(not(target_os = "linux"))]
-compile_error!("Plettro richiede Linux");
-
 #[derive(Default)]
 pub struct Engine {
     pub notes: Vec<f64>,
     pub step: f64,
+    shifted: bool,
     extra: usize,
+    excluded: Vec<bool>,
+    gaps: Vec<(f64, f64)>,
+    attacks: Vec<f64>,
     prev: f32,
     base: f32,
     last: f64,
@@ -19,6 +20,7 @@ impl Engine {
         Self {
             step: 60000. / bpm / division as f64,
             notes: vec![f64::NAN; 64 * division],
+            excluded: vec![false; 64 * division],
             threshold,
             last: -1.,
             ..Default::default()
@@ -27,9 +29,65 @@ impl Engine {
     pub fn limit(&self) -> f64 {
         25.0_f64.min(self.step * 0.2)
     }
+    pub fn excluded(&self, i: usize) -> bool {
+        self.excluded[i]
+    }
+    pub fn eligible(&self) -> usize {
+        self.excluded.iter().filter(|x| !**x).count()
+    }
+    pub fn count(&self) -> usize {
+        self.attacks.len()
+    }
+    pub fn reset_detector(&mut self) {
+        self.prev = 0.;
+        self.base = 0.;
+        self.last = -1.;
+        self.slope = 0.;
+        self.bright_base = 0.;
+        self.frame_time = 0.;
+    }
+    // Output and capture callbacks can arrive out of order. Replay only valid
+    // attacks, including any duplicates already assigned before a late gap.
+    pub fn exclude(&mut self, from: f64, to: f64) -> f64 {
+        let limit = self.limit();
+        self.gaps.push((from, to));
+        for (i, skip) in self.excluded.iter_mut().enumerate() {
+            let grid = i as f64 * self.step;
+            *skip |= grid + limit >= from && grid - limit <= to;
+        }
+        self.extra = 0;
+        self.notes.fill(f64::NAN);
+        let mut last = f64::NAN;
+        let mut attacks = std::mem::take(&mut self.attacks);
+        attacks.retain(|&t| {
+            let d = self.assign(t);
+            if d.is_finite() {
+                last = d;
+                true
+            } else {
+                false
+            }
+        });
+        self.attacks = attacks;
+        last
+    }
     pub fn hit(&mut self, ms: f64) -> f64 {
+        let d = self.assign(ms);
+        if d.is_finite() {
+            self.attacks.push(ms);
+        }
+        d
+    }
+    fn assign(&mut self, ms: f64) -> f64 {
         let pos = (ms / self.step + 0.5).floor();
-        if ms < -150. || pos < 0. || pos >= self.notes.len() as f64 {
+        if !ms.is_finite()
+            || (!self.shifted && ms < -150.)
+            || pos < 0.
+            || pos >= self.notes.len() as f64
+        {
+            return f64::NAN;
+        }
+        if self.excluded[pos as usize] || self.gaps.iter().any(|&(a, b)| ms >= a && ms <= b) {
             return f64::NAN;
         }
         let d = ms - pos * self.step;
@@ -75,21 +133,37 @@ impl Engine {
         attack
     }
     pub fn result(&self) -> [f64; 5] {
+        self.result_until(self.notes.len())
+    }
+    pub fn eligible_until(&self, n: usize) -> usize {
+        self.excluded.iter().take(n).filter(|x| !**x).count()
+    }
+    pub fn result_until(&self, n: usize) -> [f64; 5] {
+        let eligible = self.eligible_until(n);
         let mut good = 0;
         let mut hits = 0;
         let mut sum = 0.;
-        for &d in self.notes.iter().filter(|x| x.is_finite()) {
+        for &d in self.notes.iter().take(n).filter(|x| x.is_finite()) {
             hits += 1;
             sum += d;
             if d.abs() <= self.limit() {
                 good += 1
             }
         }
+        let extra = if n >= self.notes.len() {
+            self.extra
+        } else {
+            self.attacks
+                .iter()
+                .filter(|&&ms| (ms / self.step + 0.5).floor() < n as f64)
+                .count()
+                .saturating_sub(hits)
+        };
         [
-            (100. * good as f64 / (self.notes.len() + self.extra) as f64).round(),
+            (100. * good as f64 / (eligible + extra) as f64).round(),
             good as f64,
-            (self.notes.len() - hits) as f64,
-            self.extra as f64,
+            (eligible - hits) as f64,
+            extra as f64,
             sum / hits as f64,
         ]
     }
@@ -97,6 +171,26 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gaps_remove_misses_duplicates_and_early_or_late_hits() {
+        let mut e = Engine::new(120., 1, 0.002);
+        for i in 0..64 {
+            if i != 2 {
+                e.hit(i as f64 * 500.);
+            }
+        }
+        e.hit(510.);
+        e.hit(1700.);
+        e.exclude(520., 1001.);
+        e.exclude(499., 530.);
+        e.exclude(1690., 1710.);
+        assert!(e.hit(1001.).is_nan());
+        assert_eq!(e.count(), 62);
+        assert_eq!(e.result(), [100., 62., 0., 0., 0.]);
+        e.exclude(0., 32000.);
+        assert_eq!(e.eligible(), 0);
+        assert!(e.result()[0].is_nan());
+    }
     #[test]
     fn patterns() {
         for div in [1, 2, 3, 4, 6] {
@@ -186,4 +280,90 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn gap_between_targets_preserves_legitimate_misses_and_extras() {
+    let mut engine = Engine::new(50., 2, 0.002);
+    engine.hit(33600.);
+    engine.hit(33610.);
+    engine.hit(34067.);
+    engine.exclude(34051., 34117.);
+    assert_eq!(engine.eligible(), 128);
+    assert_eq!(engine.result(), [1., 1., 127., 1., 0.]);
+    assert!(engine.hit(34090.).is_nan());
+    assert_eq!(engine.hit(34200.), 0.);
+}
+
+// Keep absolute timestamps for one rolling window and a short lookahead.
+// This includes early attacks received before their target has entered the chart.
+#[derive(Default)]
+pub struct Rolling {
+    pub first: usize,
+    pub closed: usize,
+    attacks: Vec<f64>,
+    gaps: Vec<(f64, f64)>,
+}
+impl Rolling {
+    pub fn advance(&mut self, engine: &mut Engine, elapsed_ms: f64) {
+        // Wait for the midpoint and detector confirmation before counting a miss.
+        let closed = (((elapsed_ms - 40.) / engine.step + 0.5).floor() as usize).max(self.closed);
+        self.closed = closed;
+        let first = closed.saturating_sub(engine.notes.len());
+        if first == self.first {
+            return;
+        }
+        self.first = first;
+        engine.shifted = true;
+        let start = first as f64 * engine.step;
+        let cutoff = start - engine.step / 2.;
+        self.attacks.retain(|&t| t >= cutoff);
+        self.gaps.retain(|&(_, to)| to >= cutoff);
+        engine.notes.fill(f64::NAN);
+        engine.excluded.fill(false);
+        engine.gaps.clear();
+        engine.attacks.clear();
+        engine.extra = 0;
+        for &(from, to) in &self.gaps {
+            engine.exclude(from - start, to - start);
+        }
+        for &t in &self.attacks {
+            engine.hit(t - start);
+        }
+    }
+    pub fn hit(&mut self, engine: &mut Engine, ms: f64) -> f64 {
+        let start = self.first as f64 * engine.step;
+        if ms < start - engine.step / 2. || self.gaps.iter().any(|&(a, b)| ms >= a && ms <= b) {
+            return f64::NAN;
+        }
+        self.attacks.push(ms);
+        let t = ms - start;
+        if t >= (engine.notes.len() as f64 - 0.5) * engine.step {
+            return t - (t / engine.step).round() * engine.step;
+        }
+        engine.hit(t)
+    }
+    pub fn gap(&mut self, engine: &mut Engine, from: f64, to: f64) -> f64 {
+        let start = self.first as f64 * engine.step;
+        self.gaps.push((from, to));
+        engine.exclude(from - start, to - start)
+    }
+}
+
+#[test]
+fn continuous_window_discards_old_extras_gaps_and_misses() {
+    let mut e = Engine::new(120., 1, 0.002);
+    let mut window = Rolling::default();
+    window.hit(&mut e, 0.);
+    window.hit(&mut e, 10.);
+    window.advance(&mut e, 300.);
+    assert_eq!(e.result_until(1)[0], 50.);
+    window.gap(&mut e, 995., 1010.);
+    for i in 3..=1000 {
+        window.hit(&mut e, i as f64 * 500. - 10.);
+        window.advance(&mut e, i as f64 * 500. + 300.);
+    }
+    assert_eq!(window.first, 937);
+    assert_eq!(e.result(), [100., 64., 0., 0., -10.]);
+    assert!(window.attacks.len() <= 65 && window.gaps.is_empty());
 }

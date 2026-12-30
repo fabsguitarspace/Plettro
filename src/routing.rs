@@ -1,13 +1,17 @@
 //! One shared JACK client for routing, preview and exercises.
 use crate::{
-    audio::{Session, Slot},
+    audio::{
+        jack_stream::{Mode, Slot},
+        Session,
+    },
+    diagnostics::Trace,
     Preferences,
 };
 use jack::{
     AudioIn, AudioOut, Client, ClientOptions, Control, LatencyType, Port, PortFlags, ProcessScope,
 };
 use std::sync::{
-    atomic::{AtomicBool, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     Arc,
 };
 
@@ -19,10 +23,14 @@ struct Events {
     dirty: AtomicBool,
     lost: AtomicBool,
 }
-struct Notifications(Arc<Events>);
+struct Notifications(Arc<Events>, Arc<AtomicBool>);
 impl jack::NotificationHandler for Notifications {
     unsafe fn shutdown(&mut self, _: jack::ClientStatus, _: &str) {
         self.0.lost.store(true, Relaxed);
+    }
+    fn xrun(&mut self, _: &Client) -> Control {
+        self.1.store(true, Relaxed);
+        Control::Continue
     }
     fn graph_reorder(&mut self, _: &Client) -> Control {
         self.0.dirty.store(true, Relaxed);
@@ -50,8 +58,10 @@ impl jack::ProcessHandler for Processor {
 
 fn shared_client() -> Result<Client, String> {
     let open = || Client::new("Plettro", ClientOptions::NO_START_SERVER).map(|p| p.0);
-    if let Ok(c) = open() {
-        return Ok(c);
+    match open() {
+        Ok(c) => return Ok(c),
+        Err(jack::Error::LibraryError(e)) => return Err(e),
+        Err(_) => {}
     }
     // Same desktop policy as FX-Kit: keep the user's JACK settings and
     // leave the shared server running when the application closes.
@@ -184,7 +194,8 @@ impl Router {
         let events = Arc::new(Events::default());
         let rate = client.sample_rate();
         let buffer = client.buffer_size();
-        let active = client.activate_async(Notifications(events.clone()), process)?;
+        let active =
+            client.activate_async(Notifications(events.clone(), slot.xrun.clone()), process)?;
         let mut router = Self {
             active,
             events,
@@ -270,13 +281,6 @@ impl Router {
         self.ports = std::array::from_fn(|side| {
             let hardware = &self.devices.catalogue.ports[side];
             let mut names = self.live[side].clone();
-            names.retain(|p| {
-                let client = p.split_once(':').map_or("", |x| x.0);
-                let internal = client.starts_with("FXKit_")
-                    || client.starts_with("TLZoom_Looper")
-                    || client == "TLZoom_Drums";
-                !internal || self.links.iter().any(|connected| connected.contains(p))
-            });
             names.extend(hardware.keys().cloned());
             names.sort();
             names.dedup();
@@ -299,18 +303,42 @@ impl Router {
             c.disconnect_ports_by_name(src, dst)
         }
     }
-    pub fn start(&self, p: &Preferences, preview: bool) -> Session {
+    /// Identifies the connections, rate and buffer a calibration is valid for.
+    pub fn route(&self) -> crate::calibration::Route {
+        let name = |i: usize| {
+            let mut ports = self.links[i].clone();
+            ports.sort();
+            ports.join(" + ")
+        };
+        crate::calibration::Route {
+            devices: [
+                format!("jack:{}", name(0)),
+                format!("jack:{} | {}", name(1), name(2)),
+            ],
+            asio: false,
+            channel: 1,
+            rates: [self.rate; 2],
+            buffers: [self.buffer; 2],
+        }
+    }
+    pub fn start(
+        &self,
+        trace: Arc<Trace>,
+        p: &Preferences,
+        mode: Mode,
+    ) -> std::io::Result<(Session, Arc<AtomicU32>, Arc<AtomicU32>)> {
         let c = self.active.as_client();
         let delay = |i: usize, mode| {
             c.port_by_name(&self.local[i])
                 .map_or(0, |p| p.get_latency_range(mode).1)
         };
         let playback = delay(1, LatencyType::Playback).max(delay(2, LatencyType::Playback));
-        Session::start(
+        Session::start_jack(
+            trace,
             self.slot.clone(),
             p,
-            preview,
-            c.sample_rate(),
+            mode,
+            self.route(),
             delay(0, LatencyType::Capture),
             playback,
         )

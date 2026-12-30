@@ -29,6 +29,8 @@ def notices(packages):
             licenses.extend([rune / "LICENSE", rune / "THIRD_PARTY_NOTICES.md"])
             if package["name"] == "rune-text-fonts":
                 licenses.extend(sorted((directory / "assets").glob("*LICENSE*")))
+        if package["name"] == "dasp_sample" and "Apache-2.0" in package["license"]:
+            licenses.append(Path("/usr/share/common-licenses/Apache-2.0"))
         if not licenses:
             raise SystemExit(f"Missing license for {package['name']}")
         for path in licenses:
@@ -44,6 +46,8 @@ def build():
     metadata = json.loads(output("cargo", "metadata", "--locked", "--format-version",
                                  "1", "--filter-platform", "x86_64-unknown-linux-gnu"))
     version = next(p["version"] for p in metadata["packages"] if p["name"] == "plettro")
+    # Debian sorts ~ before the final release.
+    version = version.replace("-rc.", "~rc.")
     binary = Path(metadata["target_directory"]) / "release/plettro"
     dest = ROOT / "dist"
     dest.mkdir(exist_ok=True)
@@ -83,11 +87,12 @@ Architecture: amd64
 Section: sound
 Priority: optional
 Installed-Size: {size}
-Maintainer: Somotech <63205900+somotechsrl@users.noreply.github.com>
-Homepage: https://github.com/somotechsrl/Plettro/tree/jack
-Depends: {deps}, jackd2, libjack-jackd2-0, zita-ajbridge, alsa-utils, util-linux, libglib2.0-bin, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1
-Recommends: qjackctl, xdg-utils, mesa-vulkan-drivers | vulkan-icd
-Description: Guitar picking and timing trainer with JACK routing
+Maintainer: Fabrizio Guitar Space <fabsguitarspace@users.noreply.github.com>
+Homepage: https://github.com/fabsguitarspace/Plettro
+Depends: {deps}, libvulkan1, libwayland-client0, libxcb1, libxkbcommon0, libxkbcommon-x11-0, libx11-6, libx11-xcb1
+Suggests: jackd2, qjackctl, zita-ajbridge, alsa-utils, util-linux, libglib2.0-bin
+Recommends: xdg-utils, mesa-vulkan-drivers | vulkan-icd
+Description: Guitar picking and timing trainer with ALSA or JACK routing
  Practice rhythmic subdivisions with a metronome and measure picking
  accuracy over sixteen bars. Includes USB and HDMI device discovery.
 """)
