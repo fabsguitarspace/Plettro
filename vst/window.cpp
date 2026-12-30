@@ -2,7 +2,6 @@
 #include "lv2/ui.h"
 #include "lv2/options.h"
 #include "lv2/urid.h"
-#include "xaymar-vst2/vst.h"
 #include "../lv2/load.h"
 #include <map>
 #include <set>
@@ -11,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "xaymar-vst2/vst.h"
 #ifdef __APPLE__
 #import <Cocoa/Cocoa.h>
 #endif
