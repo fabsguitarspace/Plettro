@@ -560,6 +560,6 @@ fn main() {
             tx.instant();
             true
         }),
-        ..rune::AppSpec::new("Plettro", (902., 862.), App::default, ui::view)
+        ..rune::AppSpec::new("Plettro", (902., 900.), App::default, ui::view)
     });
 }

@@ -52,6 +52,8 @@ pub enum Message {
     Window16,
     Tuner,
     ExerciseSettings,
+    Audio,
+    Duration,
     Pluck,
     #[cfg(target_os = "linux")]
     JackOffline,
@@ -197,6 +199,8 @@ Message::Fixed16=>["16 battute", "16 bars", "16 compases", "16 mesures", "16 Tak
 Message::Window16=>["Ultime 16", "Last 16", "Últimos 16", "16 dernières", "Letzte 16", "最近 16 小节", "直近16小節"],
 Message::Tuner=>["Accordatore", "Tuner", "Afinador", "Accordeur", "Stimmgerät", "调音器", "チューナー"],
 Message::ExerciseSettings=>["Esercizio", "Exercise", "Ejercicio", "Exercice", "Übung", "练习", "練習"],
+Message::Audio=>["Audio", "Audio", "Audio", "Audio", "Audio", "音频", "オーディオ"],
+Message::Duration=>["Durata", "Duration", "Duración", "Durée", "Dauer", "时长", "長さ"],
 Message::Pluck=>["Suona una corda alla volta", "Play one string at a time", "Toca una cuerda a la vez", "Jouez une corde à la fois", "Eine Saite anschlagen", "一次拨一根弦", "1弦ずつ弾いてください"],
 #[cfg(target_os="linux")]
 Message::JackOffline=>["JACK non disponibile · premi Aggiorna", "JACK unavailable · press Refresh", "JACK no disponible · pulsa Actualizar", "JACK indisponible · Actualiser", "JACK nicht verfügbar · Aktualisieren", "JACK 不可用，请刷新", "JACK に接続できません。更新してください"],

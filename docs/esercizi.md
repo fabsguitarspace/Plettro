@@ -84,7 +84,7 @@ Parti da **40 BPM**. Suona **5–7–8** sulla sesta corda e **5–7–8** sulla
 - **Scarto medio** indica la tendenza complessiva. Una pennata a −30 ms e una a +30 ms danno una media di 0 ms. Controlla anche la dispersione dei punti e la percentuale a tempo.
 - **Mancanti / extra** ti aiuta a distinguere una pennata saltata da un doppio rilevamento. Se il conteggio ti sorprende, riprova lentamente con **Prova ingresso**.
 
-Nell’esempio, su **128 attacchi previsti**, 114 sono a tempo, 13 fuori tolleranza e uno manca. La precisione è quindi **89%**. I **+6 ms** al centro riguardano solo l’ultima pennata. I **+5,7 ms** in basso indicano invece una lieve tendenza al ritardo nell’intera prova.
+Nell’esempio, su **128 attacchi previsti**, 114 sono a tempo, 13 fuori tolleranza e uno manca. La precisione è quindi **89%**. I **+6 ms** al centro riguardano solo l’ultima pennata. I **+5,9 ms** in basso indicano invece una lieve tendenza al ritardo nell’intera prova.
 
 ## Quando aumentare la velocità
 
