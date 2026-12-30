@@ -90,7 +90,8 @@ Plettro: Fabrizio's Guitar Space, https://github.com/fabsguitarspace/Plettro
 Plugin: Guido Rizzi, https://github.com/somotechsrl/Plettro
 GPL-3.0
 """
-(pkg / ("LEGGIMI-README.txt")).write_text(readme, encoding="utf-8", newline="\r\n" if windows else "\n")
+(pkg / ("LEGGIMI-README.txt")).write_bytes(
+    readme.replace("\n", "\r\n" if windows else "\n").encode())
 doc = pkg / "doc"
 doc.mkdir()
 shutil.copyfile("LICENSE", doc / "LICENSE.txt")

@@ -17,6 +17,8 @@ windows)
 macos)
     archs="x86_64 arm64" ext=dylib
     export MACOSX_DEPLOYMENT_TARGET=11.0 CC=clang CXX=clang++
+    # DPF picks CPU options from the Mac it runs on; they must suit both architectures.
+    export NOOPT=true
     ;;
 *) echo "windows or macos" >&2; exit 2 ;;
 esac
