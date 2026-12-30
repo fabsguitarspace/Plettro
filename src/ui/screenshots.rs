@@ -45,7 +45,44 @@ fn played(s: &mut App) {
     s.done = true;
     s.status = M::Results;
 }
-fn picture(s: App, size: (f32, f32), path: &str) {
+/// A guided exercise in the third bar, with a few mistakes.
+fn guided() -> App {
+    use crate::pitch::Verdict;
+    let mut s = demo();
+    s.prefs.practice.exercise = "am7-scale-five-strings".into();
+    s.prefs.practice.bpm = 70.;
+    s.prefs.practice.pause = 2;
+    s.reset_practice();
+    let step = s.practice.take.plan.step();
+    let take = &mut s.practice.take;
+    for i in 0..28 {
+        let late = [4., 9., -7., 11., 3., 8., 2., -6.][i % 8] / 1000.;
+        let t = i as f64 * step
+            + match i {
+                22 => 0.041,
+                25 => -0.036,
+                _ => late,
+            };
+        if i == 24 {
+            continue;
+        }
+        take.hit(t);
+        take.pitch(
+            t,
+            if i == 26 {
+                Verdict::Wrong(53)
+            } else {
+                Verdict::Right
+            },
+        );
+    }
+    take.advance(28. * step);
+    s.practice.status = M::Playing;
+    s.practice.beat = 27.25 / 3.;
+    s.practice.session = Some(crate::audio::Session::idle(60. / 70.));
+    s
+}
+fn picture(s: App, view: fn(&App, &mut Cx<App>) -> El, size: (f32, f32), path: &str) {
     let scale = 1.5;
     let mut rt = Runtime::new(s, view, size, Env::new(true, scale));
     rt.set_renderer_kind(RendererKind::Cpu);
@@ -78,8 +115,17 @@ fn picture(s: App, size: (f32, f32), path: &str) {
 #[ignore = "writes images"]
 fn screenshots() {
     let dir = std::env::var("PLETTRO_SHOTS").unwrap_or_else(|_| "docs".into());
-    picture(demo(), (902., 900.), &format!("{dir}/ingresso.png"));
+    picture(demo(), view, (902., 900.), &format!("{dir}/ingresso.png"));
     let mut s = demo();
     played(&mut s);
-    picture(s, (902., 900.), &format!("{dir}/risultati.png"));
+    picture(s, view, (902., 900.), &format!("{dir}/risultati.png"));
+    let mut s = demo();
+    s.practice.catalogue = true;
+    picture(s, view, (902., 900.), &format!("{dir}/catalogo.png"));
+    picture(
+        guided(),
+        practice::view,
+        practice::SIZE,
+        &format!("{dir}/guidati.png"),
+    );
 }

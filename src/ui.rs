@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod jack;
+pub mod practice;
 use super::{App, Relaxed, PATTERNS};
 #[path = "icons.rs"]
 mod icons;
@@ -566,6 +567,71 @@ fn marks(
     }
     marks
 }
+// Both volumes also work during the exercise.
+fn volumes(s: &App, cw: f32) -> [Cell; 2] {
+    let tr = |key| s.prefs.language.text(key);
+    let p = &s.prefs;
+    let title = |key| label(tr(key), 12., GRAY);
+    let within = |v: f64, min: f64, max: f64, on: bool| [on && v > min, on && v < max];
+    let click = Cell {
+        key: "click",
+        title: title(M::ClickVolume),
+        value: format!("{}%", p.click_percent),
+        steps: within(p.click_percent as f64, 0., 100., true),
+        delta: |s, d| {
+            s.prefs.click_percent = (s.prefs.click_percent as i32 + 5 * d).clamp(0, 100) as u32
+        },
+        range: slider(
+            "click-slider",
+            tr(M::ClickVolume),
+            cw,
+            s,
+            true,
+            Scale {
+                min: 0.,
+                max: 100.,
+                unit: "%",
+                get: |s| s.prefs.click_percent as f64,
+                set: |s, v| s.prefs.click_percent = v as u32,
+            },
+        ),
+    };
+    let guide = Cell {
+        key: "guide",
+        title: chip(
+            "guide",
+            tr(if p.guide { M::GuideOn } else { M::GuideOff }),
+            Some(if p.guide {
+                Icon::SpeakerHigh
+            } else {
+                Icon::SpeakerSlash
+            }),
+            p.guide,
+            true,
+            |s| s.prefs.guide = !s.prefs.guide,
+        ),
+        value: format!("{}%", p.guide_percent),
+        steps: within(p.guide_percent as f64, 1., 100., p.guide),
+        delta: |s, d| {
+            s.prefs.guide_percent = (s.prefs.guide_percent as i32 + 5 * d).clamp(1, 100) as u32
+        },
+        range: slider(
+            "guide-slider",
+            tr(M::Guide),
+            cw,
+            s,
+            p.guide,
+            Scale {
+                min: 1.,
+                max: 100.,
+                unit: "%",
+                get: |s| s.prefs.guide_percent as f64,
+                set: |s, v| s.prefs.guide_percent = v as u32,
+            },
+        ),
+    };
+    [click, guide]
+}
 fn controls(s: &App, w: f32, enabled: bool) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
@@ -707,64 +773,7 @@ fn controls(s: &App, w: f32, enabled: bool) -> El {
         delta: |s, d| s.prefs.sense = (s.prefs.sense as i32 - d).clamp(0, 2) as usize,
         range: marks(cw, &names, shown, enabled, |s, i| s.prefs.sense = 2 - i),
     };
-    // Both volumes also work during the exercise.
-    let click = Cell {
-        key: "click",
-        title: title(M::ClickVolume),
-        value: format!("{}%", p.click_percent),
-        steps: within(p.click_percent as f64, 0., 100., true),
-        delta: |s, d| {
-            s.prefs.click_percent = (s.prefs.click_percent as i32 + 5 * d).clamp(0, 100) as u32
-        },
-        range: slider(
-            "click-slider",
-            tr(M::ClickVolume),
-            cw,
-            s,
-            true,
-            Scale {
-                min: 0.,
-                max: 100.,
-                unit: "%",
-                get: |s| s.prefs.click_percent as f64,
-                set: |s, v| s.prefs.click_percent = v as u32,
-            },
-        ),
-    };
-    let guide = Cell {
-        key: "guide",
-        title: chip(
-            "guide",
-            tr(if p.guide { M::GuideOn } else { M::GuideOff }),
-            Some(if p.guide {
-                Icon::SpeakerHigh
-            } else {
-                Icon::SpeakerSlash
-            }),
-            p.guide,
-            true,
-            |s| s.prefs.guide = !s.prefs.guide,
-        ),
-        value: format!("{}%", p.guide_percent),
-        steps: within(p.guide_percent as f64, 1., 100., p.guide),
-        delta: |s, d| {
-            s.prefs.guide_percent = (s.prefs.guide_percent as i32 + 5 * d).clamp(1, 100) as u32
-        },
-        range: slider(
-            "guide-slider",
-            tr(M::Guide),
-            cw,
-            s,
-            p.guide,
-            Scale {
-                min: 1.,
-                max: 100.,
-                unit: "%",
-                get: |s| s.prefs.guide_percent as f64,
-                set: |s, v| s.prefs.guide_percent = v as u32,
-            },
-        ),
-    };
+    let [click, guide] = volumes(s, cw);
     let grid = |cells: [Cell; 4]| {
         let mut r = row().gap(14.);
         for c in cells {
@@ -1024,6 +1033,19 @@ fn toolbar(s: &App, enabled: bool) -> El {
             },
         ))
         .child(space())
+        .child(action(
+            "guided",
+            tr(M::Guided),
+            Some(Icon::ClipboardText),
+            false,
+            enabled,
+            |s| {
+                s.menu = false;
+                s.output_menu = false;
+                s.languages = false;
+                s.practice.catalogue = true;
+            },
+        ))
         .child(button("calibrate", tr(M::Calibrate), false, enabled, |s| {
             s.preview = None;
             s.menu = false;
@@ -1849,7 +1871,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let tr = |key| lang.text(key);
     let w = (cx.window_size().0 - 48.).clamp(752., 1060.);
     let active = s.session.is_some();
-    let ready = !s.waiting && !s.preview_wait && s.scan.is_none();
+    let ready = !s.waiting && !s.preview_wait && s.scan.is_none() && !s.practice.active();
     #[cfg(target_os = "linux")]
     let ready = ready && s.jack_scan.is_none();
     let mut body = col().w(w).gap(9.).pt(16.).pb(10.).child(
@@ -1998,6 +2020,8 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         root.child(report_dialog(s, report))
     } else if s.credits {
         root.child(credits_dialog(s))
+    } else if s.practice.catalogue {
+        root.child(practice::catalogue(s, cx.window_size().1))
     } else if let Some(menu) = device_menu(s).filter(|_| !active && ready && !s.prefs.hide_input) {
         root.child(menu)
     } else {

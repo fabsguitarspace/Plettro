@@ -8,6 +8,7 @@ mod calibration;
 #[cfg(target_os = "linux")]
 mod devices;
 mod diagnostics;
+mod exercises;
 #[cfg(target_os = "linux")]
 mod jack_app;
 #[cfg(target_os = "linux")]
@@ -31,6 +32,8 @@ mod permission {
     }
 }
 mod picking;
+mod pitch;
+mod practice;
 use audio::Session;
 
 mod ui;
@@ -90,6 +93,9 @@ struct App {
     preview: Option<audio::Preview>,
     tuning: bool,
     preview_wait: bool,
+    practice: practice::Practice,
+    /// One time base for the meter, whichever window polls.
+    clock: std::time::Instant,
 }
 impl Default for App {
     fn default() -> Self {
@@ -145,9 +151,12 @@ impl Default for App {
             preview: None,
             tuning: false,
             preview_wait: false,
+            practice: Default::default(),
+            clock: std::time::Instant::now(),
         };
         app.check_channel();
         app.reset();
+        app.reset_practice();
         app
     }
 }
@@ -284,6 +293,7 @@ impl App {
             } else {
                 0
             },
+            None,
         )
     }
     fn scored_notes(&self) -> usize {
@@ -352,6 +362,7 @@ impl App {
                     );
                     continue;
                 }
+                audio::Event::Pitch(..) => continue,
             };
             if t < (-0.15f64).max(-self.engine.step / 2000.) || (!continuous && t >= 64. * s.beat) {
                 continue;
@@ -435,11 +446,13 @@ impl App {
             .as_ref()
             .map(|p| &p.peak)
             .or_else(|| self.session.as_ref().map(|s| &s.peak))
+            .or_else(|| self.practice.session.as_ref().map(|s| &s.peak))
         {
             self.meter
                 .update(f32::from_bits(peak.swap(0, Relaxed)), time);
         }
         self.poll();
+        self.poll_practice();
     }
 }
 impl App {
@@ -480,7 +493,8 @@ impl App {
                 || self.session.is_some()
                 || self.preview.is_some()
                 || self.waiting
-                || self.preview_wait,
+                || self.preview_wait
+                || self.practice.active(),
             Relaxed,
         );
     }
@@ -495,7 +509,10 @@ impl App {
             {
                 self.reset()
             }
-            if let Some(s) = &self.session {
+            if old.practice != self.prefs.practice && !self.practice.active() {
+                self.reset_practice();
+            }
+            for s in self.session.iter().chain(&self.practice.session) {
                 s.click_volume.store(self.prefs.click_percent, Relaxed);
                 s.guide_volume.store(
                     if self.prefs.guide {
@@ -547,19 +564,20 @@ fn setup(app: &mut App, wake: rune::Waker) {
         }
     });
 }
+fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
+    if !s.running.load(Relaxed) && !s.monitor_jack.load(Relaxed) {
+        return false;
+    }
+    s.tick(s.clock.elapsed().as_secs_f64());
+    s.sync_clock();
+    tx.instant();
+    true
+}
 fn main() {
     rune::run(rune::AppSpec {
         min_size: Some((800., 570.)),
         setup: Some(setup),
-        poll: Some(|s: &mut App, time, tx| {
-            if !s.running.load(Relaxed) && !s.monitor_jack.load(Relaxed) {
-                return false;
-            }
-            s.tick(time);
-            s.sync_clock();
-            tx.instant();
-            true
-        }),
+        poll: Some(poll),
         ..rune::AppSpec::new("Plettro", (902., 900.), App::default, ui::view)
     });
 }

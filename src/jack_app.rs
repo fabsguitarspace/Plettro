@@ -92,6 +92,7 @@ impl App {
                 self.trace.fail("jack.shutdown", None);
                 self.preview = None;
                 self.session = None;
+                self.practice.session = None;
                 self.router = None;
                 self.status = M::JackOffline;
             } else if r.changed() {
@@ -110,8 +111,13 @@ impl App {
                     self.trace.fail("jack.route_changed", None);
                 }
                 // Latencies and profiles depend on both the rate and the buffer.
-                if changed && (self.session.is_some() || self.preview.is_some()) {
+                if changed
+                    && (self.session.is_some()
+                        || self.preview.is_some()
+                        || self.practice.session.is_some())
+                {
                     self.session = None;
+                    self.practice.session = None;
                     self.preview = None;
                     self.trace.fail("jack.format_changed", None);
                     self.status = M::Stopped;
@@ -134,8 +140,14 @@ impl App {
             self.routing = true;
             return;
         }
+        let practice = matches!(mode, Mode::Practice(_));
+        let prefs = if practice {
+            self.practice_prefs()
+        } else {
+            self.prefs.clone()
+        };
         let calibration = matches!(mode, Mode::Calibration(_));
-        match r.start(self.trace.clone(), &self.prefs, mode) {
+        match r.start(self.trace.clone(), &prefs, mode) {
             Ok((session, count, pitch)) if preview => {
                 self.preview = Some(audio::Preview {
                     driver: session.driver,
@@ -146,6 +158,7 @@ impl App {
                 self.status = M::Test;
             }
             Ok((session, ..)) if calibration => self.cal.stream = Some(session),
+            Ok((session, ..)) if practice => self.practice.session = Some(session),
             Ok((session, ..)) => {
                 self.session = Some(session);
                 self.status = M::Opening;

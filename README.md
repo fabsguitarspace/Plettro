@@ -31,6 +31,14 @@ A esercizio fermo scegli la sorgente e il canale della chitarra, poi apri **Acco
 
 Puoi regolare gli slider anche da tastiera. Raggiungili con **Tab**, poi usa le **frecce** per variare di 1, **Pag su/Pag giù** per variare di 10 e **Inizio/Fine** per andare agli estremi. I lettori di schermo ne leggono nome e valore.
 
+## Esercizi guidati
+
+Premi **Esercizi guidati** e scegli una tablatura dal catalogo. Si apre una finestra dedicata con la tablatura che scorre e la tastiera, dove ogni nota si accende a tempo. Plettro valuta sia l’attacco sia la nota suonata. Puoi impostare il numero di loop, aggiungere una battuta di pausa ogni tot loop oppure proseguire senza fermarti.
+
+[![Finestra degli esercizi guidati con tablatura, tastiera e punteggi](docs/guidati.png)](docs/esercizi.md#esercizi-guidati)
+
+*Esempio con pennate simulate. [Scopri come usare gli esercizi guidati](docs/esercizi.md#esercizi-guidati).*
+
 ## Aggiornamenti
 
 Dalla versione 0.2.1, all’avvio Plettro consulta l’API pubblica di GitHub in background. Confronta la versione installata con il tag dell’ultima release stabile secondo SemVer. Se è disponibile una nuova versione, **Crediti** si illumina e mostra il numero della nuova release. Apri **Crediti → Scarica** per scegliere il pacchetto su GitHub.

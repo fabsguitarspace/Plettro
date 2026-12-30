@@ -37,6 +37,33 @@ pub struct Preferences {
     pub profiles: Vec<crate::calibration::Profile>,
     pub automatic: bool,
     pub offset: f64,
+    pub practice: Practice,
+}
+/// Settings of the guided exercises, apart from those of the free one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Practice {
+    pub exercise: String,
+    pub bpm: f64,
+    pub loops: usize,
+    pub endless: bool,
+    /// One bar of rest after this many loops, 0 to go straight on.
+    pub pause: usize,
+}
+impl Practice {
+    pub const LOOPS: usize = 32;
+    pub const PAUSE: usize = 16;
+}
+impl Default for Practice {
+    fn default() -> Self {
+        Self {
+            exercise: crate::exercises::CATALOGUE[0].id.into(),
+            bpm: 60.,
+            loops: 4,
+            endless: false,
+            pause: 0,
+        }
+    }
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -71,6 +98,7 @@ impl Default for Preferences {
             profiles: vec![],
             automatic: false,
             offset: 0.,
+            practice: Default::default(),
         }
     }
 }
@@ -136,6 +164,10 @@ impl Preferences {
         p.click_percent = p.click_percent.min(100);
         p.guide_percent = p.guide_percent.clamp(1, 100);
         p.offset = p.offset.clamp(-200., 500.);
+        let q = &mut p.practice;
+        q.bpm = q.bpm.clamp(40., 200.);
+        q.loops = q.loops.clamp(1, Practice::LOOPS);
+        q.pause = q.pause.min(Practice::PAUSE);
         if p.pattern >= super::PATTERNS.len() {
             p.pattern = Self::default().pattern;
         }
@@ -201,6 +233,13 @@ mod tests {
             }],
             automatic: true,
             offset: -13.5,
+            practice: Practice {
+                exercise: "cm7-single-note".into(),
+                bpm: 72.,
+                loops: 7,
+                endless: true,
+                pause: 3,
+            },
             ..Default::default()
         };
         p.write(&path).unwrap();
@@ -211,11 +250,21 @@ mod tests {
         devices.push(("Scarlett 2i2 USB".into(), ()));
         assert_eq!(loaded.select(&devices), 1);
         assert_eq!(loaded.channel, 2);
-        fs::write(&path, br#"{"pattern":999,"sense":9,"bpm":135}"#).unwrap();
+        fs::write(
+            &path,
+            br#"{"pattern":999,"sense":9,"bpm":135,"practice":{"bpm":999,"loops":0,"pause":99}}"#,
+        )
+        .unwrap();
         assert_eq!(
             Preferences::read(&path),
             Preferences {
                 bpm: 135.,
+                practice: Practice {
+                    bpm: 200.,
+                    loops: 1,
+                    pause: 16,
+                    ..Default::default()
+                },
                 ..Default::default()
             }
         );
