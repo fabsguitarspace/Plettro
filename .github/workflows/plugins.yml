@@ -48,7 +48,7 @@ jobs:
         if: always()
         with: {name: windows-pictures, path: pictures, retention-days: 7}
   macos:
-    runs-on: macos-15
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

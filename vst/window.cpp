@@ -38,6 +38,9 @@ static size_t picture(const char *path) {
     for(int y=0;y<[r pixelsHigh];y++)for(int x=0;x<[r pixelsWide];x++) {
         NSUInteger p[5]={}; [r getPixel:p atX:x y:y]; colors.insert(p[0]<<16|p[1]<<8|p[2]);
     }
+    // The dark background, whatever the color profile of the display.
+    NSUInteger p[5]={}; [r getPixel:p atX:3 y:3];
+    CHECK(p[0]<60 && p[1]<60 && p[2]<60);
     return colors.size();
 }
 #else
@@ -62,6 +65,7 @@ static size_t picture(const char *path) {
     SelectObject(to,bmp); BitBlt(to,0,0,W,H,from,0,0,SRCCOPY); GdiFlush();
     BITMAPFILEHEADER f={0x4d42,DWORD(54+W*H*4),0,0,54};
     FILE *o=fopen(path,"wb"); CHECK(o); fwrite(&f,14,1,o); fwrite(&b.bmiHeader,40,1,o); fwrite(px,4,W*H,o); fclose(o);
+    CHECK((px[3*W+3]&0xffffff)==0x101722);
     std::set<unsigned> colors; for(int i=0;i<W*H;i++)colors.insert(px[i]&0xffffff);
     return colors.size();
 }
