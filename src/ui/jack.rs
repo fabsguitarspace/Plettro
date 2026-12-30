@@ -256,7 +256,6 @@ pub(super) fn routing_panel(s: &App, width: f32, height: f32) -> El {
 pub(super) fn input_panel(s: &App, w: f32, enabled: bool) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
-    let p = &s.prefs;
     let input = s
         .router
         .as_ref()
@@ -265,8 +264,8 @@ pub(super) fn input_panel(s: &App, w: f32, enabled: bool) -> El {
         .unwrap_or_else(|| tr(M::Unlinked).into());
     let panel = col()
         .w_full()
-        .gap(10.)
-        .padding(16.)
+        .gap(8.)
+        .padding(12.)
         .radius(16.)
         .fill(PANEL)
         .child(
@@ -281,100 +280,7 @@ pub(super) fn input_panel(s: &App, w: f32, enabled: bool) -> El {
                 .child(space())
                 .child(label(jack_info(s), 13., GRAY)),
         );
-    let test = s.preview.is_some();
-    let on = test || s.session.is_some();
-    let (level, peak, clip) = s.meter.values();
-    let width = w - 32. - 250.;
-    let mut meter = el().size(width, 28.);
-    for i in 0..60 {
-        let d = i as f32 - 60.;
-        let c = if !on || level <= d {
-            LINE
-        } else if d >= -3. {
-            LATE
-        } else if d >= -12. {
-            rgb(1., 0.65, 0.14)
-        } else {
-            LIME
-        };
-        meter = meter.child(
-            el().size(width / 60. - 2., 10.)
-                .radius(2.)
-                .fill(c)
-                .absolute(i as f32 * width / 60., 1.),
-        );
-    }
-    if on && peak.is_finite() {
-        meter = meter.child(
-            el().size(2., 13.)
-                .fill(WHITE)
-                .absolute(width * (1. + peak / 60.).clamp(0., 1.), 0.),
-        );
-    }
-    for d in [-60, -48, -36, -24, -12, -6, 0] {
-        meter = meter.child(label(d, 10., GRAY).absolute(
-            ((1. + d as f32 / 60.) * width - 8.).clamp(0., width - 9.),
-            15.,
-        ));
-    }
-    let volume = if !on {
-        "— dBFS".into()
-    } else if clip {
-        "CLIP".into()
-    } else if peak < -60. {
-        "< −60 dBFS".into()
-    } else {
-        lang.decimal(format!("{peak:.1} dBFS"))
-    };
-    let mut settings = line().child(label(tr(M::Sound), 13., GRAY));
-    for (name, gain) in [(tr(M::Clean), false), (tr(M::Distorted), true)] {
-        settings = settings.child(button(
-            if gain { "distorted" } else { "clean" },
-            name,
-            gain == p.gain,
-            enabled,
-            move |s| s.prefs.gain = gain,
-        ))
-    }
-    settings = settings
-        .child(space())
-        .child(label(tr(M::Sensitivity), 13., GRAY));
-    for (i, name) in [tr(M::High), tr(M::Medium), tr(M::Low)]
-        .into_iter()
-        .enumerate()
-    {
-        settings = settings.child(button(
-            &format!("sense-{i}"),
-            name,
-            p.sense == i,
-            enabled,
-            move |s| s.prefs.sense = i,
-        ));
-    }
-    panel
-        .child(
-            line()
-                .child(
-                    button(
-                        "preview",
-                        if test { tr(M::StopTest) } else { tr(M::Test) },
-                        test,
-                        enabled && s.router.is_some(),
-                        |s| {
-                            if s.preview.take().is_some() {
-                                s.status = if s.done { M::Results } else { M::Ready }
-                            } else {
-                                s.preview_input()
-                            }
-                        },
-                    )
-                    .w(132.),
-                )
-                .child(meter)
-                .child(space())
-                .child(label(volume, 13., if on && clip { LATE } else { WHITE })),
-        )
-        .child(settings)
+    panel.child(level_row(s, w, enabled && s.router.is_some()))
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 Quanto cambia il tuo tempo quando passi da una corda all’altra? Per scoprirlo, suona **16 battute su una corda sola**, poi ripeti lo stesso ritmo cambiando corda. Tieni fissi i BPM, il suono e la sensibilità. Confronta i due grafici prima di aumentare la velocità.
 
-[Scarica Plettro](../README.md#scarica-plettro) · [Leggi i risultati](#come-leggere-il-grafico) · [Trova altro materiale](#dove-trovare-altre-idee)
+[Scarica Plettro](../README.md#scarica-plettro) · [Leggi i risultati](#come-leggere-il-grafico) · [Esercizi guidati](#esercizi-guidati) · [Trova altro materiale](#dove-trovare-altre-idee)
 
 ## Prima di suonare
 
@@ -84,7 +84,38 @@ Parti da **40 BPM**. Suona **5–7–8** sulla sesta corda e **5–7–8** sulla
 - **Scarto medio** indica la tendenza complessiva. Una pennata a −30 ms e una a +30 ms danno una media di 0 ms. Controlla anche la dispersione dei punti e la percentuale a tempo.
 - **Mancanti / extra** ti aiuta a distinguere una pennata saltata da un doppio rilevamento. Se il conteggio ti sorprende, riprova lentamente con **Prova ingresso**.
 
-Nell’esempio, su **128 attacchi previsti**, 114 sono a tempo, 13 fuori tolleranza e uno manca. La precisione è quindi **89%**. I **+6 ms** al centro riguardano solo l’ultima pennata. I **+5,7 ms** in basso indicano invece una lieve tendenza al ritardo nell’intera prova.
+Nell’esempio, su **128 attacchi previsti**, 114 sono a tempo, 13 fuori tolleranza e uno manca. La precisione è quindi **89%**. I **+6 ms** al centro riguardano solo l’ultima pennata. I **+5,9 ms** in basso indicano invece una lieve tendenza al ritardo nell’intera prova.
+
+## Esercizi guidati
+
+Negli esercizi guidati suoni un loop scritto in tablatura. Oltre al momento dell’attacco, Plettro controlla che la nota sia quella giusta, ottava compresa. Accorda la chitarra in accordatura standard prima di iniziare.
+
+1. Scegli ingresso, canale, suono e sensibilità nella finestra principale, poi premi **Esercizi guidati**.
+2. Scegli un esercizio dal catalogo. Nella finestra che si apre puoi passare agli altri con **‹** e **›**.
+3. Imposta **Tempo**, **Loop** e **Battuta di pausa**, poi premi **Inizia esercizio**. La prima nota cade dopo quattro clic.
+
+![Catalogo degli esercizi guidati](catalogo.png)
+
+| Comando | Cosa fa |
+| --- | --- |
+| Tempo | Da 40 a 200 BPM. Clic e guida seguono la suddivisione della tablatura, per esempio terzine o sedicesimi. |
+| Loop | Da 1 a 32 ripetizioni. Con **∞ Continuo** l’esercizio prosegue finché premi **Interrompi**. |
+| Battuta di pausa | **Mai**, dopo ogni loop oppure ogni 2–16 loop. Durante la pausa il clic continua e gli attacchi non contano. |
+| Volume clic e Guida attacchi | Si regolano anche mentre suoni. |
+
+La nota da suonare è quella sulla linea verde. Sulla tastiera è accesa, mentre un cerchio indica la successiva. Sopra la tablatura i segni di pennata propongono l’alternata, che riparte in giù a ogni loop. Plettro non verifica la direzione.
+
+![Finestra degli esercizi guidati durante il secondo loop](guidati.png)
+
+*Schermata con attacchi e note simulati.*
+
+- **Il numero del tasto** cambia colore dopo l’attacco. È verde a tempo, azzurro in anticipo, arancione in ritardo e grigio se la nota manca o è esclusa per un Xrun.
+- **Sotto la tablatura** un punto verde indica la nota giusta. Un nome in rosso è la nota sentita al suo posto. **?** significa che l’altezza non è riconoscibile, una lineetta che manca l’attacco.
+- **Precisione attacchi** usa la stessa tolleranza dell’esercizio libero e tiene conto degli attacchi extra.
+- **Note corrette** è la percentuale di note giuste. Quelle mancanti contano come errori, quelle non riconosciute restano fuori dal calcolo.
+- **Ultimo loop** mostra i due punteggi dell’ultima ripetizione completa.
+
+Suona una nota alla volta, smorza le altre corde e usa le cuffie: accordi, corde che risuonano e clic nel microfono rendono incerta l’altezza. Plettro riconosce la nota, non la posizione: la stessa altezza su un’altra corda è considerata giusta. Se le pennate extra sono molte anche quando suoni con precisione, abbassa la sensibilità.
 
 ## Quando aumentare la velocità
 
@@ -97,4 +128,4 @@ Annota una riga per prova. Per esempio, «Ottavi · 80 BPM · guida spenta · 88
 - **[Appunti di Pratica per Chitarra Jazz](https://appunti-pratica-per-chitarra-jazz.readthedocs.io/it/latest/)** — Scegli una [scala su una corda sola](https://appunti-pratica-per-chitarra-jazz.readthedocs.io/it/latest/3-conoscere-la-tastiera.html#scale-su-una-corda-sola), una [diteggiatura a tre note per corda](https://appunti-pratica-per-chitarra-jazz.readthedocs.io/it/latest/3-conoscere-la-tastiera.html#scale-3-note-per-corda) o un [arpeggio a quattro note](https://appunti-pratica-per-chitarra-jazz.readthedocs.io/it/latest/5-arpeggi.html#arpeggi-a-4-note).
 - **[Strumenti per la pratica](https://fabsguitarspace.github.io/appunti-strumenti/)** — Esplora [scale](https://fabsguitarspace.github.io/appunti-strumenti/scale.html), [arpeggi](https://fabsguitarspace.github.io/appunti-strumenti/arpeggi.html) e [ritmi](https://fabsguitarspace.github.io/appunti-strumenti/ritmi.html). Scegli un frammento breve, imparalo e poi ripetilo con il clic di Plettro.
 
-Plettro valuta il **momento dell’attacco**. Per misurare la precisione usa una pennata per ogni suddivisione. Se il materiale contiene pause o legature, prova prima una versione a pennate regolari. Le pause intenzionali verrebbero conteggiate come attacchi mancanti.
+Nell’esercizio libero Plettro valuta il **momento dell’attacco**. Per misurare la precisione usa una pennata per ogni suddivisione. Se il materiale contiene pause o legature, prova prima una versione a pennate regolari. Le pause intenzionali verrebbero conteggiate come attacchi mancanti.

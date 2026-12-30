@@ -1,3 +1,7 @@
+/// How far from the grid an attack is still on time, in milliseconds.
+pub fn tolerance(step: f64) -> f64 {
+    25.0_f64.min(step * 0.2)
+}
 #[derive(Default)]
 pub struct Engine {
     pub notes: Vec<f64>,
@@ -27,7 +31,7 @@ impl Engine {
         }
     }
     pub fn limit(&self) -> f64 {
-        25.0_f64.min(self.step * 0.2)
+        tolerance(self.step)
     }
     pub fn excluded(&self, i: usize) -> bool {
         self.excluded[i]

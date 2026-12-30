@@ -45,10 +45,11 @@ pub fn start(rate: u32, reading: Arc<AtomicU32>) -> std::io::Result<Feed> {
         })?;
     Ok(Feed(tx))
 }
-fn pitch(x: &[f32], rate: f64) -> Option<f64> {
-    let max = (rate / 50.) as usize;
+/// YIN: how much the signal differs from itself at each lag, relative to the
+/// mean of the shorter lags. None in silence.
+pub fn normalized(x: &[f32], max: usize) -> Option<Vec<f32>> {
     let n = x.len().checked_sub(max + 1)?;
-    if x[n / 2..].iter().map(|v| v * v).sum::<f32>() < 0.000001 * n as f32 {
+    if n == 0 || x[n / 2..].iter().map(|v| v * v).sum::<f32>() < 0.000001 * n as f32 {
         return None;
     }
     let mut diff = vec![1.; max + 2];
@@ -64,7 +65,12 @@ fn pitch(x: &[f32], rate: f64) -> Option<f64> {
             diff[lag] = d * lag as f32 / total;
         }
     }
-    let mut k = ((rate / 1100.) as usize).max(2);
+    Some(diff)
+}
+/// The first period that repeats well, in samples, and what is left there.
+pub fn period(diff: &[f32], min: usize) -> Option<(f64, f32)> {
+    let max = diff.len() - 2;
+    let mut k = min.max(2);
     while k <= max && diff[k] > 0.15 {
         k += 1
     }
@@ -74,18 +80,30 @@ fn pitch(x: &[f32], rate: f64) -> Option<f64> {
     while k < max && diff[k + 1] < diff[k] {
         k += 1
     }
+    Some(minimum(diff, k))
+}
+/// The bottom of the curve around a lag usually falls between two samples.
+pub fn minimum(diff: &[f32], k: usize) -> (f64, f32) {
     let (a, b, c) = (diff[k - 1], diff[k], diff[k + 1]);
-    let offset = 0.5 * (a - c) / (a + c - 2. * b).max(1e-10);
-    let hz = rate / (k as f64 + offset.clamp(-0.5, 0.5) as f64);
+    let offset = (0.5 * (a - c) / (a + c - 2. * b).max(1e-10)).clamp(-0.5, 0.5);
+    let depth = (b - 0.25 * (a - c) * offset).max(0.);
+    (k as f64 + offset as f64, depth)
+}
+fn pitch(x: &[f32], rate: f64) -> Option<f64> {
+    let diff = normalized(x, (rate / 50.) as usize)?;
+    let hz = rate / period(&diff, (rate / 1100.) as usize)?.0;
     (49.9..=1100.).contains(&hz).then_some(hz)
+}
+pub fn name(midi: i32) -> String {
+    let name = [
+        "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
+    ][midi.rem_euclid(12) as usize];
+    format!("{name}{}", midi.div_euclid(12) - 1)
 }
 pub fn note(hz: f64) -> (String, f64) {
     let midi = 69. + 12. * (hz / 440.).log2();
     let n = midi.round() as i32;
-    let name = [
-        "C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B",
-    ][n.rem_euclid(12) as usize];
-    (format!("{name}{}", n / 12 - 1), (midi - n as f64) * 100.)
+    (name(n), (midi - n as f64) * 100.)
 }
 #[test]
 fn guitar_strings_and_cents() {
