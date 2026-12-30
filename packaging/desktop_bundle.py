@@ -45,6 +45,8 @@ if windows:
 else:
     shutil.copytree(built / "Plettro.vst", pkg / "VST2/Plettro.vst")
     # Apple Silicon only loads signed code: a local signature, without an Apple certificate.
+    for path in [*lv2.glob("*.dylib"), *pkg.glob("VST*/*/Contents/MacOS/Plettro")]:
+        sp.run(["install_name_tool", "-id", path.name, path], check=True)
     for path in [*lv2.glob("*.dylib"), pkg / "VST2/Plettro.vst", pkg / "VST3/Plettro.vst3"]:
         sp.run(["codesign", "--force", "--sign", "-", path], check=True)
         sp.run(["codesign", "--verify", "--strict", path], check=True)

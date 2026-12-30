@@ -48,7 +48,13 @@ jobs:
         if: always()
         with: {name: windows-pictures, path: pictures, retention-days: 7}
   macos:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-latest, arch: arm64}
+          - {os: macos-26-intel, arch: x86_64}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -59,30 +65,28 @@ jobs:
           echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - run: packaging/plugins-desktop.sh macos
-      - name: Check on Apple Silicon and Intel
+      - name: Check on this Mac
+        env: {arch: "${{ matrix.arch }}"}
         run: |
           (cd dist && shasum -a 256 -c *macos*.sha256 && ditto -x -k *macos*.zip "$RUNNER_TEMP/test")
           p=$RUNNER_TEMP/test/Plettro c=lv2/target/macos/checks
           mkdir pictures
-          arch -x86_64 true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
           for f in $p/LV2/Plettro.lv2/*.dylib $p/VST2/Plettro.vst/Contents/MacOS/Plettro $p/VST3/Plettro.vst3/Contents/MacOS/Plettro; do
             lipo "$f" -verify_arch x86_64 arm64
             otool -L "$f" | tail -n +2 | awk '/^\t/{print $1}' | sort -u | tee libs
             ! grep -vE '^(/usr/lib/|/System/|@|.*[Pp]lettro)' libs
           done
-          for a in arm64 x86_64; do
-            arch -$a $c/check $p/LV2/Plettro.lv2/plettro.dylib
-            arch -$a $c/window vst2 $p/VST2/Plettro.vst/Contents/MacOS/Plettro pictures/vst2-$a.png
-            arch -$a $c/window lv2 $p/LV2/Plettro.lv2/plettro_ui.dylib pictures/lv2-$a.png
-          done
+          $c/check $p/LV2/Plettro.lv2/plettro.dylib
+          failed=0
+          $c/window vst2 $p/VST2/Plettro.vst/Contents/MacOS/Plettro pictures/vst2-$arch.png || failed=1
+          $c/window lv2 $p/LV2/Plettro.lv2/plettro_ui.dylib pictures/lv2-$arch.png || failed=1
           curl -fsSLO https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
           echo "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f  pluginval_macOS.zip" | shasum -a 256 -c
           ditto -x -k pluginval_macOS.zip .
-          for a in arm64 x86_64; do
-            arch -$a pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$p/VST3/Plettro.vst3"
-          done
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$p/VST3/Plettro.vst3" || failed=1
+          exit $failed
       - uses: actions/upload-artifact@v4
-        with: {name: macos, path: dist/*macos*, if-no-files-found: error}
+        with: {name: "macos-${{ matrix.arch }}", path: dist/*macos*, if-no-files-found: error}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: {name: macos-pictures, path: pictures, retention-days: 7}
+        with: {name: "macos-pictures-${{ matrix.arch }}", path: pictures, retention-days: 7}

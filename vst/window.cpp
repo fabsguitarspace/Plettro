@@ -23,13 +23,26 @@ static void *open_window() {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     window=[[NSWindow alloc] initWithContentRect:NSMakeRect(40,40,W,H) styleMask:NSWindowStyleMaskTitled
                              backing:NSBackingStoreBuffered defer:NO];
+    [NSApp finishLaunching];
+    [NSApp activateIgnoringOtherApps:YES];
     [window makeKeyAndOrderFront:nil];
     return (__bridge void*)[window contentView];
 }
 static void pump() {
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
 }
+static void describe(NSView *v,int depth) {
+    NSRect f=[v frame];
+    printf("%*s%s %.0f,%.0f %.0fx%.0f hidden=%d layer=%d\n",depth*2,"",[NSStringFromClass([v class]) UTF8String],
+           f.origin.x,f.origin.y,f.size.width,f.size.height,[v isHiddenOrHasHiddenAncestor],[v layer]!=nil);
+    for(NSView *child in [v subviews])describe(child,depth+1);
+}
 static size_t picture(const char *path) {
+    printf("visible=%d scale=%.1f\n",[window isVisible],[window backingScaleFactor]);
+    describe([window contentView],0);
+    // The picture the system shows, next to the one the view draws.
+    std::string screen="screencapture -x -o -l"+std::to_string((long)[window windowNumber])+" '"+path+".screen.png'";
+    if(system(screen.c_str()))puts("no screen capture");
     NSView *v=[window contentView];
     NSBitmapImageRep *r=[v bitmapImageRepForCachingDisplayInRect:[v bounds]];
     [v cacheDisplayInRect:[v bounds] toBitmapImageRep:r];
