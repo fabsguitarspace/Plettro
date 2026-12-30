@@ -93,7 +93,7 @@ static LV2UI_Handle create(const LV2UI_Descriptor *desc,const char *uri,const ch
         LV2UI_Write_Function write,LV2UI_Controller host,LV2UI_Widget *widget,
         const LV2_Feature *const *features) {
     (void)desc; (void)path;
-    if(strcmp(uri,"urn:guido-rizzi:plettro")) return NULL;
+    if(strcmp(uri,"urn:fabsguitarspace:plettro")) return NULL;
     Window parent=0;
     LV2UI_Resize *resize=NULL;
     for(;*features;features++){
@@ -134,7 +134,7 @@ static const void *extension(const char *uri){
     return strcmp(uri,LV2_UI__idleInterface) ? NULL : &iface;
 }
 LV2_SYMBOL_EXPORT const LV2UI_Descriptor *lv2ui_descriptor(uint32_t index){
-    static const LV2UI_Descriptor desc={"urn:guido-rizzi:plettro#ui",create,cleanup,port_event,extension};
+    static const LV2UI_Descriptor desc={"urn:fabsguitarspace:plettro#ui",create,cleanup,port_event,extension};
     return index ? NULL : &desc;
 }
 #endif

@@ -86,7 +86,7 @@ int main(int argc,char **argv){
     void *lib=dlopen(argv[1],RTLD_NOW);
     if(!lib){puts(dlerror());return 1;}
     LV2_Descriptor_Function get=dlsym(lib,"lv2_descriptor");
-    assert(get && !get(1) && !strcmp(get(0)->URI,"urn:guido-rizzi:plettro"));
+    assert(get && !get(1) && !strcmp(get(0)->URI,"urn:fabsguitarspace:plettro"));
     check(get(0),44100,0);
     check(get(0),48000,1);
     check(get(0),96000,0);

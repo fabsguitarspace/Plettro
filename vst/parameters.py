@@ -5,7 +5,7 @@ from rdflib import Graph, Namespace, RDF, RDFS, URIRef
 lv = Namespace("http://lv2plug.in/ns/lv2core#")
 units = Namespace("http://lv2plug.in/ns/extensions/units#")
 g = Graph().parse("../lv2/plettro.ttl")
-plugin = URIRef("urn:guido-rizzi:plettro")
+plugin = URIRef("urn:fabsguitarspace:plettro")
 ports = sorted(g.objects(plugin, lv.port), key=lambda p: int(g.value(p, lv["index"])))
 for index, p in enumerate(ports[4:]):
     flags = ["kParameterIsOutput" if (p, RDF.type, lv.OutputPort) in g else "kParameterIsAutomatable"]

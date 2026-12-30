@@ -99,11 +99,11 @@ int main(int argc,char **argv) {
         colors=picture(argv[3]); send(15); send(12,0); send(1);
     } else {
         auto get=(LV2UI_DescriptorFunction)dlsym(lib,"lv2ui_descriptor"); CHECK(get && !get(1));
-        const LV2UI_Descriptor *d=get(0); CHECK(!strcmp(d->URI,"urn:guido-rizzi:plettro#ui"));
+        const LV2UI_Descriptor *d=get(0); CHECK(!strcmp(d->URI,"urn:fabsguitarspace:plettro#ui"));
         LV2_URID_Map m={0,map}; LV2_Options_Option none={};
         LV2_Feature p={LV2_UI__parent,parent},u={LV2_URID__map,&m},o={LV2_OPTIONS__options,&none};
         const LV2_Feature *features[]={&p,&u,&o,0};
-        LV2UI_Widget view; LV2UI_Handle ui=d->instantiate(d,"urn:guido-rizzi:plettro","./",write_port,0,&view,features);
+        LV2UI_Widget view; LV2UI_Handle ui=d->instantiate(d,"urn:fabsguitarspace:plettro","./",write_port,0,&view,features);
         CHECK(ui);
         const float ports[31]={0,0,0,0,1,96,1,0,6,70,30,0,1,8,90,-12,54,2,1,59,30,.5f,-.4f,59,-4,150,25,64,-14,-9,0};
         for(int i=4;i<31;i++)d->port_event(ui,i,4,0,ports+i);

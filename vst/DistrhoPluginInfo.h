@@ -1,9 +1,9 @@
 #define DISTRHO_PLUGIN_NAME "Plettro"
-#define DISTRHO_PLUGIN_BRAND "Guido Rizzi"
-#define DISTRHO_PLUGIN_BRAND_ID GRiz
+#define DISTRHO_PLUGIN_BRAND "Fabrizio's Guitar Space"
+#define DISTRHO_PLUGIN_BRAND_ID FGSp
 #define DISTRHO_PLUGIN_UNIQUE_ID Pltr
-#define DISTRHO_PLUGIN_URI "urn:guido-rizzi:plettro"
-#define DISTRHO_UI_URI "urn:guido-rizzi:plettro#ui"
+#define DISTRHO_PLUGIN_URI "urn:fabsguitarspace:plettro"
+#define DISTRHO_UI_URI "urn:fabsguitarspace:plettro#ui"
 #define DISTRHO_PLUGIN_NUM_INPUTS 2
 #define DISTRHO_PLUGIN_NUM_OUTPUTS 2
 #define DISTRHO_PLUGIN_HAS_UI 1

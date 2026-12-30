@@ -24,7 +24,7 @@ pub struct Descriptor {
 // Immutable table, URI is a static string.
 unsafe impl Sync for Descriptor {}
 static DESCRIPTOR: Descriptor = Descriptor {
-    uri: c"urn:guido-rizzi:plettro".as_ptr(),
+    uri: c"urn:fabsguitarspace:plettro".as_ptr(),
     instantiate,
     connect,
     activate,
