@@ -1,7 +1,6 @@
 #include "DistrhoUI.hpp"
 #include "../lv2/panel.h"
 START_NAMESPACE_DISTRHO
-#include "portmap.inc"
 class Editor final : public UI {
     Panel panel = {};
 public:
@@ -14,8 +13,8 @@ private:
         cairo_restore(ctx.handle);
     }
     void parameterChanged(uint32_t i,float value) override {
-        if(i<kParameters && panel.v[kPorts[i]]!=value){
-            panel.v[kPorts[i]]=value;
+        if(i<PORTS-RUN && panel.v[RUN+i]!=value){
+            panel.v[RUN+i]=value;
             repaint();
         }
     }
@@ -27,11 +26,9 @@ private:
         return true;
     }
     void send(int port) {
-        for(unsigned i=0;i<kInputs;i++) if(int(kPorts[i])==port){
-            editParameter(i,true);
-            setParameterValue(i,panel.v[port]);
-            editParameter(i,false);
-        }
+        editParameter(port-RUN,true);
+        setParameterValue(port-RUN,panel.v[port]);
+        editParameter(port-RUN,false);
     }
     bool onMotion(const MotionEvent& e) override {
         int p=pointer_drag(&panel,int(e.pos.getY()*H/getHeight()));

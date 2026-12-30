@@ -14,5 +14,4 @@ test "$(git -C "$dpf" rev-parse HEAD)" = "$rev"
 make -C "$dpf/dgl" -j4 cairo
 cargo rustc --manifest-path ../lv2/Cargo.toml --target-dir "$target" --release --locked --crate-type staticlib
 python3 parameters.py > "$target/vst-build/ports.inc"
-python3 parameters.py map > "$target/vst-build/portmap.inc"
 make -j4 vst2 vst3

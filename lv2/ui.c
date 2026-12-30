@@ -19,7 +19,7 @@ typedef struct {
 } UI;
 #ifdef PREVIEW
 int main(int argc,char **argv){
-    Panel u={.en=argc>2,.v={[RUN]=1,96,1,0,0,1,70,30,0,2,8,90,-12.4,54,2,1,59,30.4,0.65,-0.43,59,-3.6,150,25,128,-14.2,-9.6,0,6}};
+    Panel u={.en=argc>2,.v={[RUN]=1,96,1,0,6,70,30,0,2,8,90,-12.4,54,2,1,59,30.4,0.65,-0.43,59,-3.6,150,25,128,-14.2,-9.6,0}};
     cairo_surface_t *s=cairo_image_surface_create(CAIRO_FORMAT_RGB24,W*2,H*2);
     cairo_t *c=cairo_create(s);
     cairo_scale(c,2,2);

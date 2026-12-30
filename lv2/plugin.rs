@@ -73,7 +73,7 @@ unsafe extern "C" fn activate(h: Handle) {
 }
 unsafe extern "C" fn run(h: Handle, n: u32) {
     let p = &mut *h.cast::<Plugin>();
-    if p.ports[..21].iter().any(|x| x.is_null()) {
+    if p.ports[..20].iter().any(|x| x.is_null()) {
         return;
     }
     let param = |i: usize, lo: i32, hi: i32| ((*p.ports[i]).round() as i32).clamp(lo, hi);
@@ -82,20 +82,14 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
         param(5, 40, 200),
         param(6, 0, 4),
         param(7, 0, 1),
-        param(8, 0, 1),
-        param(9, 0, 2),
-        param(12, -200, 500),
+        param(11, -200, 500),
     ];
-    p.metro.click.store(param(10, 0, 100) as u32, Relaxed);
+    p.metro.click.store(param(9, 0, 100) as u32, Relaxed);
     p.metro
         .guide_volume
-        .store(param(11, 0, 100) as u32, Relaxed);
+        .store(param(10, 0, 100) as u32, Relaxed);
     // What Plettro hears, never what it plays: the output keeps the original signal.
-    let db = if p.ports[INPUT_GAIN].is_null() {
-        0
-    } else {
-        param(INPUT_GAIN, -30, 30)
-    };
+    let db = param(INPUT_GAIN, -30, 30);
     if start && (!p.started || settings != p.settings) {
         p.start(settings);
     }
@@ -148,19 +142,19 @@ unsafe extern "C" fn run(h: Handle, n: u32) {
         peak.clamp(-60., 12.),
         clip as u8 as f32,
     ];
-    for (out, value) in p.ports[13..].iter().zip(p.results.into_iter().chain(input)) {
+    for (out, value) in p.ports[12..].iter().zip(p.results.into_iter().chain(input)) {
         if !out.is_null() {
             **out = value;
         }
     }
 }
 
-const PORTS: usize = 33;
-const INPUT_GAIN: usize = 32;
+const PORTS: usize = 31;
+const INPUT_GAIN: usize = 8;
 struct Plugin {
     ports: [*mut f32; PORTS],
     rate: f64,
-    detectors: [picking::Picking; 2],
+    detector: picking::Picking,
     engine: Engine,
     window: Rolling,
     metro: metronome::Metronome,
@@ -169,7 +163,7 @@ struct Plugin {
     beat: f64,
     started: bool,
     finished: bool,
-    settings: [i32; 6],
+    settings: [i32; 4],
     results: [f32; 16],
     meter: meter::Meter,
     source: meter::Meter,
@@ -188,7 +182,9 @@ impl Plugin {
         Self {
             ports: [null_mut(); PORTS],
             rate,
-            detectors: [false, true].map(|gain| picking::Picking::new(rate as u32, gain, 1)),
+            // One detector, set as the app starts, for any signal: the plugin can sit
+            // anywhere in a chain. The gain is its only adjustment.
+            detector: picking::Picking::new(rate as u32, true, 1),
             engine,
             window,
             metro: metronome::Metronome::new(2, false),
@@ -197,7 +193,7 @@ impl Plugin {
             beat: 0.,
             started: false,
             finished: false,
-            settings: [0; 6],
+            settings: [0; 4],
             results: [0.; 16],
             meter: Default::default(),
             source: Default::default(),
@@ -205,16 +201,16 @@ impl Plugin {
             heard: 0.,
         }
     }
-    fn start(&mut self, settings: [i32; 6]) {
+    fn start(&mut self, settings: [i32; 4]) {
         self.settings = settings;
-        let [bpm, pattern, continuous, gain, sense, _] = settings;
+        let [bpm, pattern, continuous, _] = settings;
         let div = DIVISIONS[pattern as usize];
         self.beat = 60. / bpm as f64;
         self.frame = 0;
         self.results.fill(0.);
         self.results[0] = 1.;
         self.finished = false;
-        self.detectors[gain as usize].reset_sensitivity(sense as usize);
+        self.detector.reset_gap();
         self.engine.reset_grid(bpm as f64, div);
         self.window.prepare(&mut self.engine, MAX_ATTACKS);
         self.metro.reset(div, continuous != 0);
@@ -225,7 +221,7 @@ impl Plugin {
         self.frame += 1;
         self.block[index] = if x.is_finite() { x } else { 0. };
         if index == 127 {
-            let [_, _, continuous, gain, _, offset] = self.settings;
+            let [_, _, continuous, offset] = self.settings;
             let elapsed = now - 4. * self.beat;
             let ms = elapsed * 1000. - offset.max(0) as f64;
             let looping = continuous != 0;
@@ -248,7 +244,7 @@ impl Plugin {
                 self.window.advance(&mut self.engine, ms);
             }
             if let Some(t) =
-                self.detectors[gain as usize].detect(&self.block, now - 127. / self.rate)
+                self.detector.detect(&self.block, now - 127. / self.rate)
             {
                 let d = self.window.record(
                     &mut self.engine,

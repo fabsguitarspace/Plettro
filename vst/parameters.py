@@ -1,6 +1,5 @@
 """Generate DPF parameters from the same port definitions used by Carla."""
 import json
-import sys
 from rdflib import Graph, Namespace, RDF, RDFS, URIRef
 
 lv = Namespace("http://lv2plug.in/ns/lv2core#")
@@ -8,15 +7,7 @@ units = Namespace("http://lv2plug.in/ns/extensions/units#")
 g = Graph().parse("../lv2/plettro.ttl")
 plugin = URIRef("urn:guido-rizzi:plettro")
 ports = sorted(g.objects(plugin, lv.port), key=lambda p: int(g.value(p, lv["index"])))
-# VST hosts need the inputs first, wherever later LV2 versions added them.
-ports = sorted(ports[4:], key=lambda p: (p, RDF.type, lv.OutputPort) in g)
-if sys.argv[1:] == ["map"]:
-    print("// LV2 port of each VST parameter, inputs first.")
-    print("static constexpr unsigned kPorts[] = {", ",".join(str(g.value(p, lv["index"])) for p in ports), "};")
-    print("static constexpr unsigned kParameters =", len(ports), ";")
-    print("static constexpr unsigned kInputs =", sum((p, RDF.type, lv.InputPort) in g for p in ports), ";")
-    raise SystemExit
-for index, p in enumerate(ports):
+for index, p in enumerate(ports[4:]):
     flags = ["kParameterIsOutput" if (p, RDF.type, lv.OutputPort) in g else "kParameterIsAutomatable"]
     for prop, flag in [(lv.integer, "kParameterIsInteger"), (lv.toggled, "kParameterIsBoolean")]:
         if (p, lv.portProperty, prop) in g:

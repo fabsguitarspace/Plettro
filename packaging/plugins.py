@@ -12,6 +12,10 @@ common = runpy.run_path(str(Path(__file__).with_name("build-deb.py")))
 output = common["output"]
 if output("dpkg", "--print-architecture") != "amd64":
     raise SystemExit("amd64 required")
+# Carla drops the whole plugin card, name included, when the author is not ASCII.
+for line in Path("lv2/plettro.ttl").read_text().splitlines():
+    if ("foaf:name" in line or "doap:name" in line) and not line.isascii():
+        raise SystemExit(f"ASCII only in LV2 names: {line.strip()}")
 for build in ["lv2/build.sh", "vst/build.sh"]:
     sp.run([build], check=True)
 meta = json.loads(output("cargo", "metadata", "--locked", "--format-version", "1",
