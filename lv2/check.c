@@ -1,7 +1,7 @@
 // Exercise the exported LV2 ABI, including in-place processing and odd buffers.
 #include <lv2/core/lv2.h>
 #include <assert.h>
-#include <dlfcn.h>
+#include "load.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>

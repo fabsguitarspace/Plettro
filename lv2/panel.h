@@ -49,8 +49,14 @@ static void box(cairo_t *c,double x,double y,double w,double h,double r,int rgb)
     cairo_close_path(c);
     cairo_fill(c);
 }
+// Verdana has the proportions of DejaVu Sans and comes with both systems.
+#if defined(_WIN32) || defined(__APPLE__)
+#define FONT "Verdana"
+#else
+#define FONT "DejaVu Sans"
+#endif
 static void label(cairo_t *c,int x,int y,int size,int rgb,const char *s,int center) {
-    cairo_select_font_face(c,"DejaVu Sans",CAIRO_FONT_SLANT_NORMAL,
+    cairo_select_font_face(c,FONT,CAIRO_FONT_SLANT_NORMAL,
                            size>=14 ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
     cairo_set_font_size(c,size);
     cairo_text_extents_t e;

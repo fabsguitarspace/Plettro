@@ -3,6 +3,7 @@
 #define DISTRHO_PLUGIN_BRAND_ID GRiz
 #define DISTRHO_PLUGIN_UNIQUE_ID Pltr
 #define DISTRHO_PLUGIN_URI "urn:guido-rizzi:plettro"
+#define DISTRHO_UI_URI "urn:guido-rizzi:plettro#ui"
 #define DISTRHO_PLUGIN_NUM_INPUTS 2
 #define DISTRHO_PLUGIN_NUM_OUTPUTS 2
 #define DISTRHO_PLUGIN_HAS_UI 1
