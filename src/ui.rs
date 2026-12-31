@@ -834,9 +834,7 @@ fn controls(s: &App, w: f32, enabled: bool) -> El {
 }
 // Each half-period is one event. Both cursors pass the same vertical line
 // on every quarter, including the first beat of the count-in.
-fn swing(beat: f64, division: usize) -> f32 {
-    ((beat * division as f64).rem_euclid(2.) * std::f64::consts::PI).sin() as f32
-}
+use plettro::swing;
 // Use the nearest crossing in either direction, including negative count-in beats.
 fn center_light(beat: f64, division: usize, period: f64) -> f32 {
     let phase = beat * division as f64;
@@ -1183,7 +1181,7 @@ fn results(s: &App, width: f32) -> El {
     let lang = s.prefs.language;
     let tr = |key| lang.text(key);
     let w = width - 32.;
-    let range = (s.engine.step as f32 / 2.).min(150.);
+    let range = s.engine.display_range() as f32;
     let limit = s.engine.limit() as f32;
     let color = |d: f32| {
         if d.abs() <= limit {

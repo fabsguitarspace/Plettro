@@ -1,87 +1,43 @@
 use crate::diagnostics::Trace;
 use crate::exercises::Plan;
 use crate::melody::Melody;
-use crate::picking::Picking;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     Sample, SampleFormat, Stream, StreamInstant,
 };
+use plettro::picking::Picking;
 use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     mpsc::{sync_channel, Receiver},
     Arc, OnceLock,
 };
 
-fn click_gain(percent: u32, peak: f32, accent: bool) -> f32 {
-    let level = percent.min(100) as f32 * 0.01;
-    level * (if accent { 0.96 } else { 0.78 }) / peak.max(0.001)
+use plettro::metronome::Metronome;
+
+/// The shared metronome. A guided exercise sets how long it plays, silences
+/// the guide in the pauses and adds the melody.
+fn metronome(
+    division: usize,
+    continuous: bool,
+    plan: Option<&Arc<Plan>>,
+    melody_volume: &Arc<AtomicU32>,
+) -> Metronome {
+    let mut m = Metronome::new(division, continuous);
+    if let Some(plan) = plan {
+        if let Some(beats) = plan.beats() {
+            m.beats = beats + 4;
+        }
+        let mut melody = Melody::new(plan.clone(), melody_volume.clone());
+        m.backing = Some(Box::new(move |now, beat| melody.sample(now, beat)));
+        let plan = plan.clone();
+        m.rest = Some(Box::new(move |slot| {
+            slot.checked_sub(4 * plan.division)
+                .is_some_and(|i| plan.note(i).is_none())
+        }));
+    }
+    m
 }
 
-/// Clicks in the free exercise: the count-in and 16 bars.
-const BEATS: usize = 68;
-struct Guide {
-    continuous: bool,
-    beats: usize,
-    /// Silent in the pauses of a guided exercise.
-    plan: Option<Arc<Plan>>,
-    division: usize,
-    last: usize,
-    level: f32,
-    samples: Vec<f32>,
-    rate: f64,
-    control: Arc<AtomicU32>,
-}
-impl Guide {
-    fn new(division: usize, control: Arc<AtomicU32>, rate: f64, tick: &[f32], peak: f32) -> Self {
-        // Shorter, lower click, derived from the same local metronome sample.
-        let samples = tick
-            .iter()
-            .take((rate * 0.026) as usize)
-            .enumerate()
-            .map(|(i, x)| {
-                let fade = ((0.026 - i as f64 / rate) / 0.008).clamp(0., 1.);
-                *x * fade as f32 / peak.max(0.001)
-            })
-            .collect();
-        Self {
-            continuous: false,
-            beats: BEATS,
-            plan: None,
-            division,
-            last: usize::MAX,
-            level: 0.,
-            samples,
-            rate,
-            control,
-        }
-    }
-    fn sample(&mut self, now: f64, beat: f64) -> f32 {
-        // Use the metronome clock directly so triplets never accumulate rounding error.
-        let position = now / beat * self.division as f64;
-        if position < 0. || (!self.continuous && position >= (self.beats * self.division) as f64) {
-            return 0.;
-        }
-        let slot = position.floor() as usize;
-        if self.last != slot {
-            self.last = slot;
-            let rest = slot
-                .checked_sub(4 * self.division)
-                .is_some_and(|i| self.plan.as_ref().is_some_and(|p| p.note(i).is_none()));
-            self.level = if rest {
-                0.
-            } else {
-                self.control.load(Relaxed).min(100) as f32 * 0.0075
-            };
-        }
-        let pos = position.fract() * beat * self.rate / self.division as f64;
-        let i = pos as usize;
-        if i + 1 >= self.samples.len() {
-            return 0.;
-        }
-        self.level
-            * (self.samples[i] + (self.samples[i + 1] - self.samples[i]) * pos.fract() as f32)
-    }
-}
 // Keep stream creation, playback and disposal on one thread. CPAL streams
 // never cross threads and a slow driver cannot block the Rune event loop.
 // Do not open the next ASIO stream until the previous driver has released its buffers.
@@ -439,30 +395,13 @@ impl Session {
         guide_percent: u32,
         plan: Option<Arc<Plan>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let (source_rate, tick) = load_click();
-        let tick_peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
-        let click_volume = Arc::new(AtomicU32::new(click_percent));
-        let control = click_volume.clone();
-        let guide_volume = Arc::new(AtomicU32::new(guide_percent));
-        let mut guide = Guide::new(
-            division,
-            guide_volume.clone(),
-            source_rate,
-            &tick,
-            tick_peak,
-        );
         let continuous = prefs.continuous;
-        guide.continuous = continuous;
-        let beats = plan
-            .as_ref()
-            .and_then(|p| p.beats())
-            .map_or(BEATS, |n| n + 4);
-        guide.beats = beats;
-        guide.plan = plan.clone();
         let melody_volume = Arc::new(AtomicU32::new(prefs.melody_level()));
-        let mut melody = plan.clone().map(|p| Melody::new(p, melody_volume.clone()));
-        let mut last_beat = -1i32;
-        let mut volume = 0.;
+        let mut metronome = metronome(division, continuous, plan.as_ref(), &melody_volume);
+        let click_volume = metronome.click.clone();
+        let guide_volume = metronome.guide_volume.clone();
+        click_volume.store(click_percent, Relaxed);
+        guide_volume.store(guide_percent, Relaxed);
         let beat = 60. / bpm;
         let origin = Arc::new(OnceLock::new());
         let elapsed = Arc::new(PlaybackClock::new());
@@ -665,47 +604,9 @@ impl Session {
                             pos.anchor(base, diff(t, timestamp.callback));
                             for (i, frame) in data.chunks_exact_mut(outch).enumerate() {
                                 let now = base + i as f64 / or;
-                                let k = (now / beat).floor();
-                                let speed = if k as usize % 4 == 0 { 1.95 } else { 1.60 };
-                                let pos = (now - k * beat) * source_rate * speed;
-                                let idx = pos as usize;
-                                // Latch the new volume at each onset, never midway through a click.
-                                if k as i32 != last_beat {
-                                    last_beat = k as i32;
-                                    stats.clicks.store(
-                                        if continuous {
-                                            last_beat.saturating_add(1).max(0) as u32
-                                        } else {
-                                            (last_beat + 1).clamp(0, beats as i32) as u32
-                                        },
-                                        Relaxed,
-                                    );
-                                    volume = if last_beat >= 0
-                                        && (continuous || last_beat < beats as i32)
-                                    {
-                                        click_gain(
-                                            control.load(Relaxed),
-                                            tick_peak,
-                                            last_beat % 4 == 0,
-                                        )
-                                    } else {
-                                        0.
-                                    };
-                                }
-                                let value = if idx + 1 < tick.len() {
-                                    tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
-                                } else {
-                                    0.
-                                };
-                                let notes = melody.as_mut().map_or(0., |p| p.sample(now, beat));
-                                let combined = value * volume + guide.sample(now, beat) + notes;
-                                // Soft limit only coincident peaks above 85% of full scale.
-                                let excess = combined.abs() - 0.85;
-                                let value = if excess > 0. {
-                                    combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
-                                } else {
-                                    combined
-                                };
+                                let value = metronome.sample(now, beat, |k| {
+                                    stats.clicks.store(k, Relaxed);
+                                });
                                 // Do not send clicks to unused outputs on multichannel interfaces.
                                 let (main, other) = frame.split_at_mut(outch.min(2));
                                 main.fill(value.to_sample::<T>());
@@ -864,84 +765,26 @@ fn separate_input_channels() {
 }
 
 #[test]
-fn metronome_volume() {
-    for peak in [0.1, 0.4466858, 1.] {
-        for accent in [true, false] {
-            let amplitude = |value| click_gain(value, peak, accent) * peak;
-            assert_eq!(amplitude(0), 0.);
-            assert!(amplitude(70) > 0.45);
-            assert!(amplitude(100) > amplitude(70));
-            assert!(amplitude(100) < 1.);
-            assert_eq!(amplitude(150), amplitude(100));
-        }
-        assert!(click_gain(70, peak, true) > click_gain(70, peak, false));
-    }
-}
-
-fn load_click() -> (f64, Vec<f32>) {
-    let rate = 48000.;
-    let samples = (0..2880)
-        .map(|i| {
-            let t = i as f64 / rate;
-            let phase = std::f64::consts::TAU * t;
-            let wood = (930. * phase).cos() + 0.42 * (1540. * phase).cos();
-            (wood * (-100. * t).exp() * (1. - i as f64 / 2879.)) as f32
-        })
-        .collect();
-    (rate, samples)
-}
-
-#[test]
-fn click_has_immediate_attack_and_silent_tail() {
-    let (rate, tick) = load_click();
-    assert!(tick[0].abs() >= 0.015);
-    assert_eq!(tick.last(), Some(&0.));
-    assert!((tick.len() as f64 / rate - 0.060).abs() < 0.001);
-    assert!(tick[..rate as usize / 100].iter().any(|v| v.abs() > 0.1));
-}
-
-#[test]
-fn guide_matches_grid_and_switches_at_onsets() {
-    let (rate, tick) = load_click();
-    let peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
-    for division in [1, 2, 3, 4, 6] {
-        let control = Arc::new(AtomicU32::new(80));
-        let mut g = Guide::new(division, control.clone(), rate, &tick, peak);
-        let beat = 60. / 173.;
-        assert_ne!(g.sample(0., beat), 0.);
-        for i in 0..68 * division {
-            let onset = (i as f64 / division as f64) * beat;
-            assert_eq!(g.sample(onset - 0.001, beat), 0.);
-            let enabled = i % 5 != 1;
-            control.store(if enabled { 80 } else { 0 }, Relaxed);
-            assert_eq!(g.sample(onset + 1e-9, beat) != 0., enabled);
-            assert_eq!(g.sample(onset + 0.03, beat), 0.);
-        }
-        assert_eq!(g.sample(68. * beat + 1e-9, beat), 0.);
-        g.continuous = true;
-        control.store(80, Relaxed);
-        assert_ne!(g.sample(68. * beat + 1e-9, beat), 0.);
-        assert_ne!(g.sample(400. * beat + 1e-9, beat), 0.);
-    }
-}
-
-#[test]
 fn guide_rests_in_the_pauses_and_stops_with_the_last_loop() {
-    let (rate, tick) = load_click();
-    let peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
     // Two bars of triplets twice, with a bar of rest in between.
     let plan = Arc::new(Plan::new(0, 100., Some(2), 1));
-    let control = Arc::new(AtomicU32::new(80));
-    let mut g = Guide::new(plan.division, control, rate, &tick, peak);
-    g.beats = plan.beats().unwrap() + 4;
-    g.plan = Some(plan.clone());
     let beat = 60. / plan.bpm;
+    let silent = Arc::default();
+    let mut guide = metronome(plan.division, false, Some(&plan), &silent);
+    guide.guide_volume.store(80, Relaxed);
+    let mut click = metronome(plan.division, false, Some(&plan), &silent);
+    click.click.store(80, Relaxed);
+    let mut clicks = 0;
     for i in 0..30 * 3 {
-        let sound = g.sample(i as f64 / 3. * beat + 1e-9, beat) != 0.;
+        let now = i as f64 / 3. * beat + 1e-4;
         // Count-in, loop, pause, loop, then nothing.
         let expected = i < 36 || (48..72).contains(&i);
-        assert_eq!(sound, expected, "{i}");
+        assert_eq!(guide.sample(now, beat, |_| {}) != 0., expected, "{i}");
+        // The click goes on in the pause and stops with the last loop.
+        let sound = click.sample(now, beat, |k| clicks = k) != 0.;
+        assert_eq!(sound, i % 3 == 0 && i < 72, "{i}");
     }
+    assert_eq!(clicks, 24);
 }
 
 #[test]

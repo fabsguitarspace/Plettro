@@ -1,0 +1,13 @@
+#define DISTRHO_PLUGIN_NAME "Plettro"
+#define DISTRHO_PLUGIN_BRAND "Fabrizio's Guitar Space"
+#define DISTRHO_PLUGIN_BRAND_ID FGSp
+#define DISTRHO_PLUGIN_UNIQUE_ID Pltr
+#define DISTRHO_PLUGIN_URI "urn:fabsguitarspace:plettro"
+#define DISTRHO_UI_URI "urn:fabsguitarspace:plettro#ui"
+#define DISTRHO_PLUGIN_NUM_INPUTS 2
+#define DISTRHO_PLUGIN_NUM_OUTPUTS 2
+#define DISTRHO_PLUGIN_HAS_UI 1
+#define DISTRHO_UI_USE_CAIRO 1
+#define DISTRHO_UI_DEFAULT_WIDTH 560
+#define DISTRHO_UI_DEFAULT_HEIGHT 572
+#define DISTRHO_PLUGIN_VST3_CATEGORIES "Fx|Tools|Stereo"

@@ -1,0 +1,91 @@
+name: Plugins
+# Windows and macOS builds of the LV2, VST2 and VST3 plugins, with their checks
+# on the real systems. The Linux package comes from packaging/plugins.py.
+on:
+  push:
+    branches: [lv2]
+    paths: [.github/workflows/plugins.yml, lv2/**, vst/**, src/**, packaging/plugins-desktop.sh, packaging/desktop_bundle.py]
+  workflow_dispatch:
+concurrency:
+  group: plugins-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build-windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          sudo apt-get update
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mingw-w64 meson ninja-build python3-rdflib
+          rustup target add x86_64-pc-windows-gnu
+      - run: /usr/bin/env PATH="/usr/bin:$PATH" packaging/plugins-desktop.sh windows
+      - uses: actions/upload-artifact@v4
+        with: {name: windows, path: dist/*windows*, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        with: {name: windows-checks, path: lv2/target/windows/checks, retention-days: 7}
+  check-windows:
+    needs: build-windows
+    runs-on: windows-2022
+    steps:
+      - uses: actions/download-artifact@v4
+      - shell: bash
+        run: |
+          (cd windows && sha256sum -c *.sha256 && 7z x -y *.zip >/dev/null)
+          p=windows/Plettro
+          windows-checks/check.exe $p/LV2/Plettro.lv2/plettro.dll
+          mkdir pictures
+          windows-checks/window.exe vst2 $p/VST2/Plettro.dll pictures/vst2.bmp
+          windows-checks/window.exe lv2 $p/LV2/Plettro.lv2/plettro_ui.dll pictures/lv2.bmp
+          curl -fsSLO https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_Windows.zip
+          echo "c08e61ce3b96db41636f8ec7e76f4c7e2c13ebdac7fa1b5a1f52b4f32ec715ab  pluginval_Windows.zip" | sha256sum -c
+          7z x -y pluginval_Windows.zip >/dev/null
+      - shell: cmd
+        run: pluginval.exe --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate %CD%\windows\Plettro\VST3\Plettro.vst3
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: windows-pictures, path: pictures, retention-days: 7}
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-26, arch: arm64}
+          - {os: macos-26-intel, arch: x86_64}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {persist-credentials: false}
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" -q install rdflib meson ninja pkgconf
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+      - run: packaging/plugins-desktop.sh macos
+      - name: Check on this Mac
+        env: {arch: "${{ matrix.arch }}"}
+        run: |
+          (cd dist && shasum -a 256 -c *macos*.sha256 && ditto -x -k *macos*.zip "$RUNNER_TEMP/test")
+          p=$RUNNER_TEMP/test/Plettro c=lv2/target/macos/checks
+          mkdir pictures
+          for f in $p/LV2/Plettro.lv2/*.dylib $p/VST2/Plettro.vst/Contents/MacOS/Plettro $p/VST3/Plettro.vst3/Contents/MacOS/Plettro; do
+            lipo "$f" -verify_arch x86_64 arm64
+            otool -L "$f" | tail -n +2 | awk '/^\t/{print $1}' | sort -u | tee libs
+            ! grep -vE '^(/usr/lib/|/System/|@|.*[Pp]lettro)' libs
+          done
+          $c/check $p/LV2/Plettro.lv2/plettro.dylib
+          failed=0
+          $c/window vst2 $p/VST2/Plettro.vst/Contents/MacOS/Plettro pictures/vst2-$arch.png || failed=1
+          $c/window lv2 $p/LV2/Plettro.lv2/plettro_ui.dylib pictures/lv2-$arch.png || failed=1
+          curl -fsSLO https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          echo "3c4c533bda0c5059eea3ddaea752d757ee2025041f0f47e6bcb0e87f6082b29f  pluginval_macOS.zip" | shasum -a 256 -c
+          ditto -x -k pluginval_macOS.zip .
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --timeout-ms 120000 --validate "$p/VST3/Plettro.vst3" || failed=1
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        with: {name: "macos-${{ matrix.arch }}", path: dist/*macos*, if-no-files-found: error}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "macos-pictures-${{ matrix.arch }}", path: pictures, retention-days: 7}

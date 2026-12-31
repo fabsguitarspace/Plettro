@@ -1,0 +1,12 @@
+A view that a host opens at its final size never gets a configure event, so
+Cairo draws on an empty surface and the window stays blank.
+--- a/src/mac.m
++++ b/src/mac.m
+@@ -1378,6 +1378,7 @@
+   [impl->wrapperView addSubview:impl->drawView];
+   [impl->wrapperView setHidden:NO];
+   [impl->drawView setHidden:NO];
++  [impl->wrapperView setReshaped];
+ 
+   if (view->parent) {
+     NSView* pview = (NSView*)view->parent;

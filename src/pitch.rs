@@ -411,7 +411,7 @@ mod tests {
                 let blocks = signal(&mut strings, &plan, 48000, gain, 0., 0.14, |i, n| {
                     n as f64 + if wrong(i) { 1. } else { 0. }
                 });
-                let mut detector = crate::picking::Picking::new(48000, gain, 1);
+                let mut detector = plettro::picking::Picking::new(48000, gain, 1);
                 let mut listener = Listener::new(48000, plan.clone());
                 let mut take = crate::exercises::Take::new(plan.clone());
                 for (frame, block) in blocks.iter().enumerate() {

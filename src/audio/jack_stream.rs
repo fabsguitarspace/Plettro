@@ -86,29 +86,12 @@ impl Session {
         };
         let continuous = p.continuous;
         let mut detector = Picking::new(sample_rate, p.gain, p.sense);
-        let (source_rate, tick) = load_click();
-        let tick_peak = tick.iter().map(|x| x.abs()).fold(0., f32::max);
-        let click_volume = Arc::new(AtomicU32::new(click_percent));
-        let control = click_volume.clone();
-        let guide_volume = Arc::new(AtomicU32::new(guide_percent));
-        let mut guide = Guide::new(
-            division,
-            guide_volume.clone(),
-            source_rate,
-            &tick,
-            tick_peak,
-        );
-        guide.continuous = continuous;
-        let beats = plan
-            .as_ref()
-            .and_then(|p| p.beats())
-            .map_or(BEATS, |n| n + 4);
-        guide.beats = beats;
-        guide.plan = plan.clone();
         let melody_volume = Arc::new(AtomicU32::new(p.melody_level()));
-        let mut melody = plan.clone().map(|p| Melody::new(p, melody_volume.clone()));
-        let mut last_beat = -1i32;
-        let mut volume = 0.;
+        let mut metronome = metronome(division, continuous, plan.as_ref(), &melody_volume);
+        let click_volume = metronome.click.clone();
+        let guide_volume = metronome.guide_volume.clone();
+        click_volume.store(click_percent, Relaxed);
+        guide_volume.store(guide_percent, Relaxed);
         let beat = 60. / bpm;
         let elapsed = Arc::new(PlaybackClock::new());
         let peak = Arc::new(AtomicU32::new(0));
@@ -200,40 +183,9 @@ impl Session {
                 if preview {
                     continue;
                 }
-                let k = (now / beat).floor();
-                let speed = if (k as usize).is_multiple_of(4) {
-                    1.95
-                } else {
-                    1.60
-                };
-                let pos = (now - k * beat) * source_rate * speed;
-                let idx = pos as usize;
-                // Latch the new volume at each onset, never midway through a click.
-                if k as i32 != last_beat {
-                    last_beat = k as i32;
-                    volume = if last_beat >= 0 && (continuous || last_beat < beats as i32) {
-                        trace.clicks.fetch_add(1, Relaxed);
-                        click_gain(control.load(Relaxed), tick_peak, last_beat % 4 == 0)
-                    } else {
-                        0.
-                    };
-                }
-                let value = if idx + 1 < tick.len() {
-                    tick[idx] + (tick[idx + 1] - tick[idx]) * pos.fract() as f32
-                } else {
-                    0.
-                };
-                let notes = melody.as_mut().map_or(0., |p| p.sample(now, beat));
-                let combined = value * volume + guide.sample(now, beat) + notes;
-                // Soft limit only coincident peaks above 85% of full scale.
-                let excess = combined.abs() - 0.85;
-                let value = if excess > 0. {
-                    combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))
-                } else {
-                    combined
-                };
-
-                *out = value;
+                *out = metronome.sample(now, beat, |_| {
+                    trace.clicks.fetch_add(1, Relaxed);
+                });
             }
             trace.levels(max, 0, 0.);
             level.fetch_max(max.to_bits(), Relaxed);

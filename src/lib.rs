@@ -1,3 +1,9 @@
+pub fn swing(beat: f64, division: usize) -> f32 {
+    ((beat * division as f64).rem_euclid(2.) * std::f64::consts::PI).sin() as f32
+}
+pub const DIVISIONS: [usize; 5] = [1, 2, 4, 3, 6];
+pub mod metronome;
+pub mod picking;
 /// How far from the grid an attack is still on time, in milliseconds.
 pub fn tolerance(step: f64) -> f64 {
     25.0_f64.min(step * 0.2)
@@ -29,6 +35,23 @@ impl Engine {
             last: -1.,
             ..Default::default()
         }
+    }
+    pub fn reset_grid(&mut self, bpm: f64, division: usize) {
+        self.step = 60000. / bpm / division as f64;
+        self.notes.resize(64 * division, f64::NAN);
+        self.excluded.resize(64 * division, false);
+        self.shifted = false;
+        self.clear_grid();
+    }
+    fn clear_grid(&mut self) {
+        self.notes.fill(f64::NAN);
+        self.excluded.fill(false);
+        self.gaps.clear();
+        self.attacks.clear();
+        self.extra = 0;
+    }
+    pub fn display_range(&self) -> f64 {
+        (self.step / 2.).min(150.)
     }
     pub fn limit(&self) -> f64 {
         tolerance(self.step)
@@ -309,9 +332,31 @@ pub struct Rolling {
     gaps: Vec<(f64, f64)>,
 }
 impl Rolling {
+    pub fn prepare(&mut self, engine: &mut Engine, capacity: usize) {
+        self.first = 0;
+        self.closed = 0;
+        self.gaps.clear();
+        self.attacks.clear();
+        self.attacks.reserve(capacity);
+        engine.attacks.reserve(capacity);
+    }
+    pub fn record(&mut self, engine: &mut Engine, ms: f64, continuous: bool) -> f64 {
+        if ms < (-150_f64).max(-engine.step / 2.) {
+            return f64::NAN;
+        }
+        if continuous {
+            self.hit(engine, ms)
+        } else {
+            engine.hit(ms)
+        }
+    }
+
+    pub fn closed_targets(elapsed_ms: f64, step: f64) -> usize {
+        ((elapsed_ms - 40.) / step + 0.5).floor() as usize
+    }
     pub fn advance(&mut self, engine: &mut Engine, elapsed_ms: f64) {
         // Wait for the midpoint and detector confirmation before counting a miss.
-        let closed = (((elapsed_ms - 40.) / engine.step + 0.5).floor() as usize).max(self.closed);
+        let closed = Self::closed_targets(elapsed_ms, engine.step).max(self.closed);
         self.closed = closed;
         let first = closed.saturating_sub(engine.notes.len());
         if first == self.first {
@@ -323,11 +368,7 @@ impl Rolling {
         let cutoff = start - engine.step / 2.;
         self.attacks.retain(|&t| t >= cutoff);
         self.gaps.retain(|&(_, to)| to >= cutoff);
-        engine.notes.fill(f64::NAN);
-        engine.excluded.fill(false);
-        engine.gaps.clear();
-        engine.attacks.clear();
-        engine.extra = 0;
+        engine.clear_grid();
         for &(from, to) in &self.gaps {
             engine.exclude(from - start, to - start);
         }

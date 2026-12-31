@@ -3,3 +3,7 @@
 /Plettro.app
 
 .DS_Store
+/lv2/target
+
+# Registro delle attivita: solo in locale, su richiesta dell’utente (30 dicembre 2026).
+/ATTIVITA.md
