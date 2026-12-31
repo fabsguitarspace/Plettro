@@ -31,6 +31,7 @@ mod permission {
         Access::Ready
     }
 }
+mod melody;
 mod picking;
 mod pitch;
 mod practice;
@@ -522,6 +523,7 @@ impl App {
                     },
                     Relaxed,
                 );
+                s.melody_volume.store(self.prefs.melody_level(), Relaxed);
             }
             if !cfg!(test) {
                 self.save_error = self.prefs.save().is_err();
