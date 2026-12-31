@@ -86,7 +86,8 @@ impl Session {
         };
         let continuous = p.continuous;
         let mut detector = Picking::new(sample_rate, p.gain, p.sense);
-        let mut metronome = metronome(division, continuous, plan.as_ref());
+        let melody_volume = Arc::new(AtomicU32::new(p.melody_level()));
+        let mut metronome = metronome(division, continuous, plan.as_ref(), &melody_volume);
         let click_volume = metronome.click.clone();
         let guide_volume = metronome.guide_volume.clone();
         click_volume.store(click_percent, Relaxed);
@@ -200,6 +201,7 @@ impl Session {
                 },
                 click_volume,
                 guide_volume,
+                melody_volume,
                 hits,
                 elapsed,
                 peak,
@@ -351,6 +353,7 @@ fn jack_guided_exercise_hears_the_notes_and_stops() {
         bpm: 200.,
         pattern: 3,
         gain: false,
+        melody: true,
         ..Default::default()
     };
     let trace = Arc::new(Trace::new(&prefs, "test"));
@@ -368,6 +371,7 @@ fn jack_guided_exercise_hears_the_notes_and_stops() {
     .0;
     let mut out = [0.; 256];
     let mut found = Vec::new();
+    let mut loud = Vec::new();
     for i in 0..(14. * 0.3 * 48000. / 256.) as u32 {
         let input: [f32; 256] = std::array::from_fn(|j| {
             let t = (i * 256 + j as u32) as f64 / 48000. - 1.2;
@@ -381,6 +385,12 @@ fn jack_guided_exercise_hears_the_notes_and_stops() {
             (0.2 * (tone * (-age * 4.).exp() + pick)) as f32
         });
         slot.render(i * 256, &input, &mut out);
+        // Halfway through a note only the melody is heard.
+        let t = i as f64 * 256. / 48000. - 1.2;
+        if (0.05..0.08).contains(&t.rem_euclid(0.1)) {
+            let top = out.iter().fold(0f32, |a, x| a.max(x.abs()));
+            loud.push(((0. ..2.4).contains(&t), top));
+        }
         // Let the worker keep up: this runs much faster than real time.
         std::thread::sleep(std::time::Duration::from_micros(500));
         found.extend(session.hits.try_iter());
@@ -393,6 +403,9 @@ fn jack_guided_exercise_hears_the_notes_and_stops() {
         .count();
     assert_eq!(right, 24, "{found:?}");
     assert_eq!(trace.clicks.load(Relaxed), 12);
+    for (note, top) in loud {
+        assert_eq!(note, top > 0.02, "{top}");
+    }
 }
 
 #[test]

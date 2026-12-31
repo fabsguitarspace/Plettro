@@ -134,9 +134,10 @@ impl Trace {
             "ALSA"
         };
         let settings = format!(
-            "{mode} | {backend} | channel={} | {} BPM | notes/beat={}\nmanual_offset={} ms | gain={} sensitivity={} | click={}% guide={}%",
+            "{mode} | {backend} | channel={} | {} BPM | notes/beat={}\nmanual_offset={} ms | gain={} sensitivity={} | click={}% guide={}% melody={}%",
             if p.use_jack(){1}else{p.channel},p.bpm,PATTERNS[p.pattern].1,p.offset,p.gain,p.sense,p.click_percent,
-            if p.guide { p.guide_percent } else { 0 }
+            if p.guide { p.guide_percent } else { 0 },
+            p.melody_level()
         );
         Self {
             continuous: p.continuous,

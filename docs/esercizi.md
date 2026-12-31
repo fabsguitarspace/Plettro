@@ -101,7 +101,11 @@ Negli esercizi guidati suoni un loop scritto in tablatura. Oltre al momento dell
 | Tempo | Da 40 a 200 BPM. Clic e guida seguono la suddivisione della tablatura, per esempio terzine o sedicesimi. |
 | Loop | Da 1 a 32 ripetizioni. Con **∞ Continuo** l’esercizio prosegue finché premi **Interrompi**. |
 | Battuta di pausa | **Mai**, dopo ogni loop oppure ogni 2–16 loop. Durante la pausa il clic continua e gli attacchi non contano. |
-| Volume clic e Guida attacchi | Si regolano anche mentre suoni. |
+| Melodia | Ti fa sentire le note della tablatura mentre suoni. È attiva dall’inizio e puoi spegnerla. Tace durante il conteggio e le pause. |
+| Guida attacchi | Aggiunge un tocco breve, senza altezza, su ogni nota. |
+| Volume clic | Regola il metronomo. |
+
+Melodia, guida e clic hanno volumi indipendenti, che puoi regolare anche mentre suoni. Quando la melodia è attiva usa sempre le cuffie: se il suono dell’app rientra nel microfono, Plettro può valutarlo come se fosse la tua chitarra.
 
 La nota da suonare è quella sulla linea verde. Sulla tastiera è accesa, mentre un cerchio indica la successiva. Sopra la tablatura i segni di pennata propongono l’alternata, che riparte in giù a ogni loop. Plettro non verifica la direzione.
 

@@ -1,5 +1,6 @@
 use crate::diagnostics::Trace;
 use crate::exercises::Plan;
+use crate::melody::Melody;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     Sample, SampleFormat, Stream, StreamInstant,
@@ -13,14 +14,21 @@ use std::sync::{
 
 use plettro::metronome::Metronome;
 
-/// The shared metronome. A guided exercise sets how long it plays and silences
-/// the guide in the pauses.
-fn metronome(division: usize, continuous: bool, plan: Option<&Arc<Plan>>) -> Metronome {
+/// The shared metronome. A guided exercise sets how long it plays, silences the
+/// guide in the pauses and adds the melody.
+fn metronome(
+    division: usize,
+    continuous: bool,
+    plan: Option<&Arc<Plan>>,
+    melody: &Arc<AtomicU32>,
+) -> Metronome {
     let mut m = Metronome::new(division, continuous);
     if let Some(plan) = plan {
         if let Some(beats) = plan.beats() {
             m.beats = beats + 4;
         }
+        let mut melody = Melody::new(plan.clone(), melody.clone());
+        m.extra = Some(Box::new(move |now, beat| melody.sample(now, beat)));
         let plan = plan.clone();
         m.rest = Some(Box::new(move |slot| {
             slot.checked_sub(4 * plan.division)
@@ -175,6 +183,7 @@ impl Timeline {
 }
 pub struct Session {
     pub guide_volume: Arc<AtomicU32>,
+    pub melody_volume: Arc<AtomicU32>,
     pub click_volume: Arc<AtomicU32>,
     pub driver: Driver,
     pub hits: Receiver<Event>,
@@ -363,6 +372,7 @@ impl Session {
             elapsed: Arc::new(PlaybackClock::new()),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat,
@@ -386,7 +396,8 @@ impl Session {
         plan: Option<Arc<Plan>>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let continuous = prefs.continuous;
-        let mut metronome = metronome(division, continuous, plan.as_ref());
+        let melody_volume = Arc::new(AtomicU32::new(prefs.melody_level()));
+        let mut metronome = metronome(division, continuous, plan.as_ref(), &melody_volume);
         let click_volume = metronome.click.clone();
         let guide_volume = metronome.guide_volume.clone();
         click_volume.store(click_percent, Relaxed);
@@ -620,6 +631,7 @@ impl Session {
             driver,
             click_volume,
             guide_volume: guide_out,
+            melody_volume,
             hits,
             elapsed: position,
             peak: peak_out,
@@ -757,9 +769,10 @@ fn guide_rests_in_the_pauses_and_stops_with_the_last_loop() {
     // Two bars of triplets twice, with a bar of rest in between.
     let plan = Arc::new(Plan::new(0, 100., Some(2), 1));
     let beat = 60. / plan.bpm;
-    let mut guide = metronome(plan.division, false, Some(&plan));
+    let off = Arc::default();
+    let mut guide = metronome(plan.division, false, Some(&plan), &off);
     guide.guide_volume.store(80, Relaxed);
-    let mut click = metronome(plan.division, false, Some(&plan));
+    let mut click = metronome(plan.division, false, Some(&plan), &off);
     click.click.store(80, Relaxed);
     let mut clicks = 0;
     for i in 0..30 * 3 {
@@ -772,6 +785,34 @@ fn guide_rests_in_the_pauses_and_stops_with_the_last_loop() {
         assert_eq!(sound, i % 3 == 0 && i < 72, "{i}");
     }
     assert_eq!(clicks, 24);
+}
+
+#[test]
+fn melody_joins_the_click_and_guide_below_full_scale() {
+    let plan = Arc::new(Plan::new(0, 100., Some(2), 1));
+    let beat = 60. / plan.bpm;
+    let volume = Arc::new(AtomicU32::new(100));
+    let peaks = |level: u32| {
+        let mut m = metronome(plan.division, false, Some(&plan), &volume);
+        m.click.store(level, Relaxed);
+        m.guide_volume.store(level, Relaxed);
+        let mut slots = [0f32; 90];
+        for n in 0..(30. * beat * 48000.) as usize {
+            let now = n as f64 / 48000.;
+            let slot = (now / beat * 3.) as usize;
+            slots[slot] = slots[slot].max(m.sample(now, beat, |_| {}).abs());
+        }
+        slots
+    };
+    // Alone it plays the two loops, silent in the count-in, pause and end.
+    for (i, top) in peaks(0).into_iter().enumerate() {
+        let expected = (12..36).contains(&i) || (48..72).contains(&i);
+        assert_eq!(top > 0.2, expected, "{i} {top}");
+        assert!(expected || top == 0., "{i} {top}");
+    }
+    // With everything at full volume the limiter also covers the melody.
+    let top = peaks(100).into_iter().fold(0., f32::max);
+    assert!(top > 0.85 && top < 1., "{top}");
 }
 
 #[test]
@@ -811,6 +852,7 @@ mod recovery_tests {
             elapsed: clock.clone(),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat: 1.2,
@@ -854,6 +896,7 @@ mod recovery_tests {
             elapsed: clock.clone(),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat: 1.2,
@@ -924,6 +967,7 @@ mod recovery_tests {
             elapsed: clock.clone(),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat: 0.5,

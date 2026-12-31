@@ -31,6 +31,9 @@ pub struct Preferences {
     pub show_click: bool,
     pub show_guide: bool,
     pub guide_percent: u32,
+    /// Play the notes of the guided exercises.
+    pub melody: bool,
+    pub melody_percent: u32,
     pub pattern: usize,
     pub sense: usize,
     pub gain: bool,
@@ -92,6 +95,8 @@ impl Default for Preferences {
             show_click: true,
             show_guide: true,
             guide_percent: 60,
+            melody: true,
+            melody_percent: 60,
             pattern: 1,
             sense: 1,
             gain: true,
@@ -103,6 +108,14 @@ impl Default for Preferences {
     }
 }
 impl Preferences {
+    /// Volume of the notes of the guided exercises, 0 when they are off.
+    pub fn melody_level(&self) -> u32 {
+        if self.melody {
+            self.melody_percent
+        } else {
+            0
+        }
+    }
     pub fn use_jack(&self) -> bool {
         #[cfg(target_os = "linux")]
         {
@@ -163,6 +176,7 @@ impl Preferences {
         p.bpm = p.bpm.clamp(40., 200.);
         p.click_percent = p.click_percent.min(100);
         p.guide_percent = p.guide_percent.clamp(1, 100);
+        p.melody_percent = p.melody_percent.clamp(1, 100);
         p.offset = p.offset.clamp(-200., 500.);
         let q = &mut p.practice;
         q.bpm = q.bpm.clamp(40., 200.);
@@ -217,6 +231,8 @@ mod tests {
             show_click: false,
             show_guide: true,
             guide_percent: 71,
+            melody: false,
+            melody_percent: 37,
             pattern: 4,
             sense: 2,
             gain: false,

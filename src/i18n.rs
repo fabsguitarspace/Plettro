@@ -152,6 +152,9 @@ pub enum Message {
     Unclear,
     LastLoop,
     GuidedHint,
+    Melody,
+    MelodyOn,
+    MelodyOff,
 }
 impl Language {
     pub const ALL: [Self; 7] = [
@@ -315,6 +318,9 @@ Message::Rest=>["Pausa", "Rest", "Pausa", "Pause", "Pause", "休息", "休み"],
 Message::NoteAccuracy=>["Note corrette", "Correct notes", "Notas correctas", "Notes justes", "Richtige Töne", "音高正确率", "正しい音"],
 Message::Unclear=>["Non riconosciute", "Not recognized", "No reconocidas", "Non reconnues", "Nicht erkannt", "未识别", "認識不可"],
 Message::LastLoop=>["Ultimo loop", "Last loop", "Última vuelta", "Dernière boucle", "Letzter Loop", "上一轮", "直前のループ"],
+Message::Melody=>["Volume melodia","Melody volume","Volumen de la melodía","Volume de la mélodie","Melodielautstärke","旋律音量","メロディーの音量"],
+Message::MelodyOn=>["Melodia · ON","Melody · ON","Melodía · Sí","Mélodie · Oui","Melodie · Ein","旋律 · 开","メロディー · オン"],
+Message::MelodyOff=>["Melodia · OFF","Melody · OFF","Melodía · No","Mélodie · Non","Melodie · Aus","旋律 · 关","メロディー · オフ"],
 Message::GuidedHint=>["Usa le cuffie e suona una nota alla volta. Sotto la tablatura, in rosso, la nota sentita al posto di quella giusta.", "Use headphones and play one note at a time. A red name below the tablature is the note heard instead of the right one.", "Usa auriculares y toca una nota a la vez. Bajo la tablatura, en rojo, la nota que se oyó en lugar de la correcta.", "Utilisez un casque et jouez une note à la fois. Sous la tablature, en rouge, la note entendue à la place de la bonne.", "Kopfhörer verwenden und einen Ton nach dem anderen spielen. Rot unter der Tabulatur: der gehörte falsche Ton.", "请佩戴耳机，一次只弹一个音。谱下的红色音名表示听到的错误音。", "ヘッドホンを使い、1音ずつ弾いてください。譜面の下の赤い音名は、誤って聞こえた音です。"],
 };
         row[self as usize]
