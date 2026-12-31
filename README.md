@@ -33,7 +33,7 @@ Puoi regolare gli slider anche da tastiera. Raggiungili con **Tab**, poi usa le 
 
 ## Esercizi guidati
 
-Premi **Esercizi guidati** e scegli una tablatura dal catalogo. Si apre una finestra dedicata con la tablatura che scorre e la tastiera, dove ogni nota si accende a tempo. Plettro valuta sia l’attacco sia la nota suonata. Puoi impostare il numero di loop, aggiungere una battuta di pausa ogni tot loop oppure proseguire senza fermarti.
+Premi **Esercizi guidati** e scegli una tablatura dal catalogo. Si apre una finestra dedicata con la tablatura che scorre e la tastiera, dove ogni nota si accende a tempo. Plettro valuta sia l’attacco sia la nota suonata. Puoi impostare il numero di loop, aggiungere una battuta di pausa ogni tot loop oppure proseguire senza fermarti. L’app suona anche la melodia insieme a te: puoi regolarne il volume o spegnerla con **Melodia**.
 
 [![Finestra degli esercizi guidati con tablatura, tastiera e punteggi](docs/guidati.png)](docs/esercizi.md#esercizi-guidati)
 

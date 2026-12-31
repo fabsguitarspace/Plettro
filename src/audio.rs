@@ -1,5 +1,6 @@
 use crate::diagnostics::Trace;
 use crate::exercises::Plan;
+use crate::melody::Melody;
 use crate::picking::Picking;
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
@@ -226,6 +227,7 @@ impl Timeline {
 }
 pub struct Session {
     pub guide_volume: Arc<AtomicU32>,
+    pub melody_volume: Arc<AtomicU32>,
     pub click_volume: Arc<AtomicU32>,
     pub driver: Driver,
     pub hits: Receiver<Event>,
@@ -414,6 +416,7 @@ impl Session {
             elapsed: Arc::new(PlaybackClock::new()),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat,
@@ -456,6 +459,8 @@ impl Session {
             .map_or(BEATS, |n| n + 4);
         guide.beats = beats;
         guide.plan = plan.clone();
+        let melody_volume = Arc::new(AtomicU32::new(prefs.melody_level()));
+        let mut melody = plan.clone().map(|p| Melody::new(p, melody_volume.clone()));
         let mut last_beat = -1i32;
         let mut volume = 0.;
         let beat = 60. / bpm;
@@ -692,7 +697,8 @@ impl Session {
                                 } else {
                                     0.
                                 };
-                                let combined = value * volume + guide.sample(now, beat);
+                                let notes = melody.as_mut().map_or(0., |p| p.sample(now, beat));
+                                let combined = value * volume + guide.sample(now, beat) + notes;
                                 // Soft limit only coincident peaks above 85% of full scale.
                                 let excess = combined.abs() - 0.85;
                                 let value = if excess > 0. {
@@ -724,6 +730,7 @@ impl Session {
             driver,
             click_volume,
             guide_volume: guide_out,
+            melody_volume,
             hits,
             elapsed: position,
             peak: peak_out,
@@ -974,6 +981,7 @@ mod recovery_tests {
             elapsed: clock.clone(),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat: 1.2,
@@ -1017,6 +1025,7 @@ mod recovery_tests {
             elapsed: clock.clone(),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat: 1.2,
@@ -1087,6 +1096,7 @@ mod recovery_tests {
             elapsed: clock.clone(),
             peak: Default::default(),
             guide_volume: Default::default(),
+            melody_volume: Default::default(),
             click_volume: Default::default(),
             latency: 0.,
             beat: 0.5,
