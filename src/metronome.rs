@@ -11,6 +11,8 @@ fn click_gain(percent: u32, peak: f32, accent: bool) -> f32 {
 const BEATS: usize = 68;
 /// Tells which guide positions are silent, counted from the first click.
 pub type Rest = Box<dyn Fn(usize) -> bool + Send>;
+/// Another sound to mix in, from the time since the first click and the beat.
+pub type Backing = Box<dyn FnMut(f64, f64) -> f32 + Send>;
 
 struct Guide {
     division: usize,
@@ -134,6 +136,7 @@ pub struct Metronome {
     /// Beats to play, count-in included, unless continuous.
     pub beats: usize,
     pub rest: Option<Rest>,
+    pub backing: Option<Backing>,
     continuous: bool,
     guide: Guide,
     tick: Vec<f32>,
@@ -152,6 +155,7 @@ impl Metronome {
             guide_volume,
             beats: BEATS,
             rest: None,
+            backing: None,
             continuous,
             guide,
             tick,
@@ -186,8 +190,9 @@ impl Metronome {
         } else {
             0.
         };
+        let backing = self.backing.as_mut().map_or(0., |f| f(now, beat));
         let combined =
-            value * self.volume + self.guide.sample(now, beat, beats, self.rest.as_ref());
+            value * self.volume + self.guide.sample(now, beat, beats, self.rest.as_ref()) + backing;
         let excess = combined.abs() - 0.85;
         if excess > 0. {
             combined.signum() * (0.85 + 0.15 * excess / (0.15 + excess))

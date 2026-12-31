@@ -1,4 +1,4 @@
-# Plettro 0.3.0 per Linux
+# Plettro 0.4.0 per Linux
 
 ALSA è il driver iniziale. Se scegli JACK, Plettro ricorda la scelta e i collegamenti separatamente dal dispositivo ALSA. Il supporto JACK e il pacchetto Debian derivano dalla [PR di Somotech](https://github.com/fabsguitarspace/Plettro/pull/1).
 

@@ -8,7 +8,7 @@ use rune::{SharedWindowSpec, Tx};
 
 const WRONG: Color = rgb(1., 0.08, 0.2);
 const WINDOW: &str = "guided";
-pub const SIZE: (f32, f32) = (1000., 800.);
+pub const SIZE: (f32, f32) = (1000., 900.);
 
 fn open(s: &mut App, tx: &mut Tx) {
     s.practice.catalogue = false;
@@ -523,7 +523,7 @@ fn settings(s: &App, w: f32) -> El {
     let tr = |k| lang.text(k);
     let p = &s.prefs.practice;
     let idle = !s.practice.active();
-    let cw = (w - 24. - 4. * 14.) / 5.;
+    let cw = (w - 24. - 2. * 14.) / 3.;
     let name = |key| label(tr(key), 12., GRAY);
     let within = |v: f64, min: f64, max: f64, on: bool| [on && v > min, on && v < max];
     let tempo = Cell {
@@ -620,16 +620,58 @@ fn settings(s: &App, w: f32) -> El {
         ),
     };
     let [click, guide] = volumes(s, cw);
-    let mut cells = row().gap(14.);
-    for cell in [tempo, loops, pause, click, guide] {
-        cells = cells.child(cell.view(cw));
-    }
+    let melody = Cell {
+        key: "melody",
+        title: chip(
+            "melody",
+            tr(if s.prefs.melody {
+                M::MelodyOn
+            } else {
+                M::MelodyOff
+            }),
+            Some(if s.prefs.melody {
+                Icon::SpeakerHigh
+            } else {
+                Icon::SpeakerSlash
+            }),
+            s.prefs.melody,
+            true,
+            |s| s.prefs.melody = !s.prefs.melody,
+        ),
+        value: format!("{}%", s.prefs.melody_percent),
+        steps: within(s.prefs.melody_percent as f64, 1., 100., s.prefs.melody),
+        delta: |s, d| {
+            let v = &mut s.prefs.melody_percent;
+            *v = (*v as i32 + 5 * d).clamp(1, 100) as u32
+        },
+        range: slider(
+            "melody-slider",
+            tr(M::Melody),
+            cw,
+            s,
+            s.prefs.melody,
+            Scale {
+                min: 1.,
+                max: 100.,
+                unit: "%",
+                get: |s| s.prefs.melody_percent as f64,
+                set: |s, v| s.prefs.melody_percent = v as u32,
+            },
+        ),
+    };
+    let grid = |cells: [Cell; 3]| {
+        cells
+            .into_iter()
+            .fold(row().gap(14.), |r, cell| r.child(cell.view(cw)))
+    };
     col()
         .w_full()
         .padding(12.)
         .radius(16.)
         .fill(PANEL)
-        .child(cells)
+        .gap(8.)
+        .child(grid([tempo, loops, pause]))
+        .child(grid([melody, guide, click]))
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -808,6 +850,8 @@ mod tests {
                 "click-plus",
                 "guide",
                 "guide-slider",
+                "melody",
+                "melody-slider",
             ] {
                 let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{language:?} {key}"));
                 assert!(
@@ -834,6 +878,31 @@ mod tests {
             assert_eq!(rt.state.prefs.bpm, 90.);
             assert!(!rt.state.prefs.continuous);
         }
+    }
+    #[test]
+    fn the_melody_changes_while_playing_and_keeps_the_score() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut s = state(Language::It);
+        s.practice.session = Some(crate::audio::Session::idle(1.));
+        s.practice.take.hit(0.);
+        let mut rt = Runtime::new(s, view, SIZE, Env::new(true, 1.));
+        rt.frame(0.);
+        let mut set = |key: &str| {
+            press(&mut rt, key, SIZE);
+            assert_eq!(rt.state.practice.take.last, Some(0));
+            let session = rt.state.practice.session.as_ref().unwrap();
+            session.melody_volume.load(Relaxed)
+        };
+        // On from the start; the volume is locked while it is off.
+        assert_eq!(set("melody-plus"), 65);
+        assert_eq!(set("melody-minus"), 60);
+        assert_eq!(set("melody"), 0);
+        assert_eq!(set("melody-plus"), 0);
+        assert_eq!(set("melody"), 60);
+        // Not even after the end, when the settings are free again.
+        rt.state.practice.session = None;
+        press(&mut rt, "melody", SIZE);
+        assert_eq!(rt.state.practice.take.last, Some(0));
     }
     #[test]
     fn the_fretboard_lights_the_note_being_played() {
